@@ -577,13 +577,15 @@ def test_the_page_methods_are_not_declared_on_neighbouring_paths(openapi) -> Non
     assert not any(path.startswith("/email-change") for path in paths)
 
 
-def test_the_openapi_document_still_has_88_operations(openapi) -> None:
-    operations = [
-        (method, path)
+def test_the_openapi_document_has_only_declared_api_operations(openapi) -> None:
+    from test_openapi_errors import OPERATIONS
+
+    operations = {
+        (method.upper(), path)
         for path, item in openapi.document["paths"].items()
         for method in item
-    ]
-    assert len(operations) == 88
+    }
+    assert operations == set(OPERATIONS)
 
 
 def test_the_route_errors_still_match_the_operations_of_the_document(app) -> None:
