@@ -32,8 +32,6 @@ NOTIFICATION_OPERATIONS = [
 ]
 
 NO_PARAMETER_OPERATIONS = [
-    pytest.param("get", "/notifications", id="list_notifications"),
-    pytest.param("post", "/notifications/read-all", id="mark_all_notifications_read"),
     pytest.param("get", "/me/notification-settings", id="get_notification_settings"),
     pytest.param("put", "/me/notification-settings", id="update_notification_settings"),
     pytest.param("put", "/me/push-token", id="register_push_token"),
@@ -64,6 +62,13 @@ NOTIFICATION_TYPES = [
     "cashPaymentRecorded",
     "tenantActivated",
     "managerActivated",
+    "installmentRequestSubmitted",
+    "installmentRequestDecided",
+    "installmentDueDateReminder",
+    "installmentOverdue",
+    "installmentPaymentChanged",
+    "installmentReceiptUploaded",
+    "installmentCashPaymentRecorded",
 ]
 NOTIFICATION_CATEGORIES = [
     "billing",
@@ -89,6 +94,12 @@ NOTIFICATION_FIELDS = {
     "property",
     "actorName",
 }
+INSTALLMENT_NOTIFICATION_FIELDS = {
+    "installmentRequestId",
+    "installmentRequestStatus",
+    "installmentPaymentId",
+    "installmentPaymentStatus",
+}
 RENT_BILL_FIELDS = {
     "rentBillId",
     "periodStart",
@@ -109,13 +120,16 @@ COMPLAINT_FIELDS = {
     "handlingNote",
 }
 COMPONENT_FIELDS: dict[str, tuple[set[str], set[str]]] = {
-    "Notification": (NOTIFICATION_FIELDS, NOTIFICATION_FIELDS),
+    "Notification": (
+        NOTIFICATION_FIELDS | INSTALLMENT_NOTIFICATION_FIELDS,
+        NOTIFICATION_FIELDS,
+    ),
     "NotificationRentBill": (RENT_BILL_FIELDS, RENT_BILL_FIELDS),
     "NotificationComplaint": (COMPLAINT_FIELDS, COMPLAINT_FIELDS),
     "NotificationList": ({"items", "unreadCount"}, {"items", "unreadCount"}),
     "NotificationSettings": ({"items"}, {"items"}),
     "NotificationSettingsInput": ({"items"}, {"items"}),
-    "PushTokenInput": ({"token"}, {"token"}),
+    "PushTokenInput": ({"token", "supportsInstallments"}, {"token"}),
 }
 ENUM_COMPONENTS = {
     "NotificationType": NOTIFICATION_TYPES,
@@ -205,12 +219,29 @@ def test_mark_notification_read_path_parameter_is_required_uuid(
     openapi: OpenApiDoc,
 ) -> None:
     operation = openapi.operation("post", "/notifications/{notificationId}/read")
-    parameters = operation["parameters"]
+    parameters = [p for p in operation["parameters"] if p["in"] == "path"]
     assert [p["name"] for p in parameters] == ["notificationId"]
     (parameter,) = parameters
     assert parameter["in"] == "path"
     assert parameter["required"] is True
     _assert_uuid_string(parameter["schema"])
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/notifications"),
+        ("post", "/notifications/{notificationId}/read"),
+        ("post", "/notifications/read-all"),
+    ],
+)
+def test_installment_notification_capability_header_is_optional(
+    openapi: OpenApiDoc, method: str, path: str
+) -> None:
+    parameters = openapi.operation(method, path)["parameters"]
+    (header,) = [parameter for parameter in parameters if parameter["in"] == "header"]
+    assert header["name"].lower() == "x-niscala-installments"
+    assert header["required"] is False
 
 
 @pytest.mark.parametrize(("method", "path"), NO_PARAMETER_OPERATIONS)
@@ -525,6 +556,14 @@ def test_push_token_is_string_of_1_to_1024_characters(openapi: OpenApiDoc) -> No
     assert schema["type"] == "string"
     assert schema["minLength"] == 1
     assert schema["maxLength"] == 1024
+
+
+def test_push_token_registration_defaults_to_ordinary_notifications_only(
+    openapi: OpenApiDoc,
+) -> None:
+    schema = _field(openapi, "PushTokenInput", "supportsInstallments")
+    assert schema["type"] == "boolean"
+    assert schema["default"] is False
 
 
 # Runtime: valid requests reach the implemented operations
