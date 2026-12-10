@@ -9,6 +9,8 @@ from pydantic import Field, StringConstraints
 
 from app.schemas.base import ApiModel
 from app.schemas.complaints import ComplaintStatus, ComplaintUrgency, PropertyRef
+from app.schemas.installment_payments import InstallmentPaymentStatus
+from app.schemas.installments import InstallmentRequestStatus
 from app.schemas.payments import PaymentMethod, PaymentStatus, TenantRef
 from app.schemas.tenants import RoomRef
 
@@ -26,6 +28,13 @@ class NotificationType(StrEnum):
     CASH_PAYMENT_RECORDED = "cashPaymentRecorded"
     TENANT_ACTIVATED = "tenantActivated"
     MANAGER_ACTIVATED = "managerActivated"
+    INSTALLMENT_REQUEST_SUBMITTED = "installmentRequestSubmitted"
+    INSTALLMENT_REQUEST_DECIDED = "installmentRequestDecided"
+    INSTALLMENT_DUE_DATE_REMINDER = "installmentDueDateReminder"
+    INSTALLMENT_OVERDUE = "installmentOverdue"
+    INSTALLMENT_PAYMENT_CHANGED = "installmentPaymentChanged"
+    INSTALLMENT_RECEIPT_UPLOADED = "installmentReceiptUploaded"
+    INSTALLMENT_CASH_PAYMENT_RECORDED = "installmentCashPaymentRecorded"
 
 
 class NotificationCategory(StrEnum):
@@ -91,6 +100,18 @@ class Notification(ApiModel):
     actor_name: str | None = Field(
         description="The Manager who recorded the cash payment or activated their account; otherwise null."
     )
+    installment_request_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    installment_request_status: InstallmentRequestStatus | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    installment_payment_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    installment_payment_status: InstallmentPaymentStatus | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class NotificationList(ApiModel):
@@ -132,3 +153,4 @@ class PushTokenInput(ApiModel):
     token: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1024)
     ]
+    supports_installments: bool = False

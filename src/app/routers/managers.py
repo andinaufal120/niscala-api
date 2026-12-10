@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Path, Query, Response, status
 from app.access import IfMatch, require_roles
 from app.db import SessionDep
 from app.schemas.auth import UserRole
+from app.schemas.installments import InstallmentReviewPermission
 from app.schemas.managers import (
     Manager,
     ManagerInput,
@@ -20,6 +21,8 @@ from app.services import managers
 router = APIRouter(prefix="/managers", tags=["managers"])
 
 ManagerId = Annotated[UUID, Path(alias="managerId")]
+PropertyId = Annotated[UUID, Path(alias="propertyId")]
+REVIEW_PERMISSION = "/{managerId}/properties/{propertyId}/installment-review-permission"
 Db = SessionDep
 Owner = Annotated[CurrentUser, Depends(require_roles(UserRole.OWNER))]
 
@@ -74,3 +77,34 @@ def regenerate_manager_invitation(
 ) -> ManagerInvitation:
     """Create a new invitation link for a manager, invalidating the old one."""
     return managers.regenerate_invitation(db, caller.user, manager_id)
+
+
+@router.get(REVIEW_PERMISSION)
+def get_installment_review_permission(
+    manager_id: ManagerId,
+    property_id: PropertyId,
+    caller: Owner,
+    db: Db,
+) -> InstallmentReviewPermission:
+    """Return whether this Manager can decide proposals on this property."""
+    return managers.installment_review_permission(
+        db, caller.user, manager_id, property_id
+    )
+
+
+@router.put(REVIEW_PERMISSION)
+def update_installment_review_permission(
+    manager_id: ManagerId,
+    property_id: PropertyId,
+    body: InstallmentReviewPermission,
+    caller: Owner,
+    db: Db,
+) -> InstallmentReviewPermission:
+    """Change this Manager's proposal review permission for this property."""
+    return managers.installment_review_permission(
+        db,
+        caller.user,
+        manager_id,
+        property_id,
+        can_decide=body.can_decide,
+    )

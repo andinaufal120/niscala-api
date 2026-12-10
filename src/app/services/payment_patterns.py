@@ -1,7 +1,7 @@
 """Payment pattern facts of the tenants of a property."""
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -32,6 +32,7 @@ from app.services.subscriptions import has_active_subscription
 
 if TYPE_CHECKING:
     from app.ai.summarizer import PaymentPatternSummarizer
+    from app.services.installment_payments import PlanProjection
 
 logger = logging.getLogger(__name__)
 
@@ -63,22 +64,55 @@ class CountedBill:
     days_late: int
 
 
-def _overdue(bills: Iterable, today: date) -> list:
-    unsettled = (PaymentStatus.UNPAID, PaymentStatus.REJECTED)
-    return [b for b in bills if b.payment_status in unsettled and today > b.due_date]
+def _days_overdue(bill, today: date, plan: PlanProjection | None) -> int:
+    if plan is not None:
+        return plan.days_overdue
+    if bill.payment_status in (PaymentStatus.UNPAID, PaymentStatus.REJECTED):
+        return max(0, (today - bill.due_date).days)
+    return 0
 
 
-def _counted(bills: list, today: date, overdue: list) -> list[tuple]:
+def _overdue(
+    bills: Iterable, today: date, projections: Mapping[UUID, PlanProjection] | None
+) -> list[tuple]:
+    result = []
+    for bill in bills:
+        plan = projections.get(bill.id) if projections else None
+        days = _days_overdue(bill, today, plan)
+        if days:
+            result.append(
+                (bill, days, plan.summary.overdue_amount if plan else bill.amount)
+            )
+    return result
+
+
+def _counted(
+    bills: list,
+    today: date,
+    overdue: list[tuple],
+    projections: Mapping[UUID, PlanProjection] | None,
+) -> list[tuple]:
     """Pair the latest six paid or overdue bills, newest first, with days late."""
     paid = [b for b in bills if b.payment_status == PaymentStatus.PAID]
     latest = sorted(
-        paid + overdue, key=lambda b: (b.due_date, b.period_start), reverse=True
+        paid + [bill for bill, _, _ in overdue],
+        key=lambda b: (b.due_date, b.period_start),
+        reverse=True,
     )[:COUNTED_BILLS]
-    overdue_ids = {id(b) for b in overdue}
+    overdue_days = {id(bill): days for bill, days, _ in overdue}
     result = []
     for b in latest:
-        if id(b) in overdue_ids:
-            late = (today - b.due_date).days
+        plan = projections.get(b.id) if projections else None
+        if plan is not None:
+            late = max(
+                0,
+                max(
+                    (item.paid_on or today) - item.due_date
+                    for item in plan.installments
+                ).days,
+            )
+        elif id(b) in overdue_days:
+            late = overdue_days[id(b)]
         elif b.paid_on is not None and b.paid_on > b.due_date:
             late = (b.paid_on - b.due_date).days
         else:
@@ -87,7 +121,11 @@ def _counted(bills: list, today: date, overdue: list) -> list[tuple]:
     return result
 
 
-def counted_bills(bills: Iterable, today: date) -> list[CountedBill]:
+def counted_bills(
+    bills: Iterable,
+    today: date,
+    projections: Mapping[UUID, PlanProjection] | None = None,
+) -> list[CountedBill]:
     """List the counted bills of one lease as of a date, newest first.
 
     The counting and lateness rules are those of `compute_payment_facts`. A
@@ -96,11 +134,17 @@ def counted_bills(bills: Iterable, today: date) -> list[CountedBill]:
     bills = list(bills)
     return [
         CountedBill(b.due_date, PaymentStatus(b.payment_status), late)
-        for b, late in _counted(bills, today, _overdue(bills, today))
+        for b, late in _counted(
+            bills, today, _overdue(bills, today, projections), projections
+        )
     ]
 
 
-def compute_payment_facts(bills: Iterable, today: date) -> PaymentFacts:
+def compute_payment_facts(
+    bills: Iterable,
+    today: date,
+    projections: Mapping[UUID, PlanProjection] | None = None,
+) -> PaymentFacts:
     """Derive payment facts from the bills of one lease, as of a date.
 
     A bill is overdue when it is unpaid or rejected and past its due date.
@@ -111,17 +155,17 @@ def compute_payment_facts(bills: Iterable, today: date) -> PaymentFacts:
     than seven days overdue.
     """
     bills = list(bills)
-    overdue = _overdue(bills, today)
-    counted = _counted(bills, today, overdue)
+    overdue = _overdue(bills, today, projections)
+    counted = _counted(bills, today, overdue, projections)
     days_late = [late for _, late in counted if late > 0]
     n = len(days_late)
     return PaymentFacts(
         on_time_count=len(counted) - n,
         counted_bill_count=len(counted),
         average_days_late=(2 * sum(days_late) + n) // (2 * n) if n else 0,
-        arrears=sum(b.amount for b in overdue),
+        arrears=sum(amount for _, _, amount in overdue),
         at_risk=n >= LATE_BILLS_AT_RISK
-        or any((today - b.due_date).days > DAYS_OVERDUE_AT_RISK for b in overdue),
+        or any(days > DAYS_OVERDUE_AT_RISK for _, days, _ in overdue),
     )
 
 
@@ -133,6 +177,8 @@ def list_payment_patterns(
     Tenants are ordered by room number, then name. Raises 404
     PROPERTY_NOT_FOUND for an unknown or inaccessible property.
     """
+    from app.services import installment_payments
+
     parent = get_accessible_property(db, user, property_id)
     found = sorted(
         tenants._find(db, RoomRow.property_id == parent.id),
@@ -152,9 +198,12 @@ def list_payment_patterns(
     )
     subscribed = has_active_subscription(db, parent.owner_id)
     today = rent_bills.today_jakarta()
+    projections = installment_payments.bill_projections(
+        db, [bill.id for lease_bills in bills.values() for bill in lease_bills], today
+    )
     items = []
     for tenant, account, lease, room in found:
-        facts = compute_payment_facts(bills[lease.id], today)
+        facts = compute_payment_facts(bills[lease.id], today, projections)
         stored = summaries.get(lease.id)
         items.append(
             PaymentPattern(
@@ -178,11 +227,18 @@ def clear_summary(db: Session, lease_id: UUID) -> None:
 
 
 def _snapshot(db: Session, lease_id: UUID) -> tuple[PaymentFacts, list[CountedBill]]:
+    from app.services import installment_payments
+
     bills = db.scalars(
         select(RentBillRow).where(RentBillRow.lease_id == lease_id)
     ).all()
     today = rent_bills.today_jakarta()
-    return compute_payment_facts(bills, today), counted_bills(bills, today)
+    projections = installment_payments.bill_projections(
+        db, [bill.id for bill in bills], today
+    )
+    return compute_payment_facts(bills, today, projections), counted_bills(
+        bills, today, projections
+    )
 
 
 def _summarize_within_timeout(

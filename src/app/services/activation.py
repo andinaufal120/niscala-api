@@ -428,7 +428,9 @@ def accept_invitation(
         if db.get(ManagerAssignment, (caller.id, assignment.property_id)) is None:
             db.add(
                 ManagerAssignment(
-                    manager_id=caller.id, property_id=assignment.property_id
+                    manager_id=caller.id,
+                    property_id=assignment.property_id,
+                    can_decide_installment_requests=assignment.can_decide_installment_requests,
                 )
             )
     record.user_id = caller.id

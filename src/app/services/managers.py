@@ -15,6 +15,7 @@ from app.models import Manager as ManagerRow
 from app.models import ManagerAssignment, UserAccount
 from app.models import Property as PropertyRow
 from app.schemas.auth import UserRole
+from app.schemas.installments import InstallmentReviewPermission
 from app.schemas.managers import (
     Manager,
     ManagerAccountStatus,
@@ -268,6 +269,39 @@ def get_manager(db: Session, owner: UserAccount, manager_id: UUID) -> Manager:
     Raises 404 MANAGER_NOT_FOUND for an unknown, deleted or another owner's record.
     """
     return _detail(db, owner, _find(db, owner, manager_id))
+
+
+def installment_review_permission(
+    db: Session,
+    owner: UserAccount,
+    manager_id: UUID,
+    property_id: UUID,
+    *,
+    can_decide: bool | None = None,
+) -> InstallmentReviewPermission:
+    """Read or update the review permission on one live property assignment."""
+    write = can_decide is not None
+    _, account = _find(db, owner, manager_id, lock=write)
+    query = (
+        select(ManagerAssignment)
+        .join(PropertyRow)
+        .where(
+            ManagerAssignment.manager_id == account.id,
+            ManagerAssignment.property_id == property_id,
+            PropertyRow.owner_id == owner.id,
+            PropertyRow.deleted_at.is_(None),
+        )
+    )
+    if write:
+        query = query.with_for_update(of=ManagerAssignment)
+    assignment = db.scalars(query).one_or_none()
+    if assignment is None:
+        raise ApiError(404, "PROPERTY_NOT_FOUND")
+    if can_decide is not None:
+        assignment.can_decide_installment_requests = can_decide
+    return InstallmentReviewPermission(
+        can_decide=assignment.can_decide_installment_requests
+    )
 
 
 def update_manager(

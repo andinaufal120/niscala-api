@@ -49,6 +49,15 @@ class Payment(ApiModel):
     rejection_reason: str | None
 
 
+class InstallmentPlanSummary(ApiModel):
+    """Balances and next unpaid date for an approved installment schedule."""
+
+    paid_amount: int = Field(ge=0, description="Recorded credit, in rupiah.")
+    remaining_amount: int = Field(ge=0, description="Unpaid balance, in rupiah.")
+    overdue_amount: int = Field(ge=0, description="Past-due unpaid balance, in rupiah.")
+    next_due_date: dt.date | None
+
+
 class RentBillSummary(ApiModel):
     """A rent bill as shown in lists."""
 
@@ -63,14 +72,20 @@ class RentBillSummary(ApiModel):
     payment: Payment
     days_overdue: int = Field(
         ge=0,
-        description="Days past the due date while unpaid or rejected, else 0.",
+        description="Days since the earliest past-due unpaid installment, or since "
+        "the due date of an ordinary unpaid or rejected bill. Otherwise 0.",
     )
     is_current: bool = Field(
         description="True when the billing period contains today in Asia/Jakarta."
     )
     can_upload_receipt: bool = Field(
-        description="True when the bill is unpaid or rejected and its "
-        "property has a bank account. Describes the bill, not the caller's role."
+        description="True for an ordinary unpaid or rejected bill whose property "
+        "has a bank account. Describes the bill, not the caller's role."
+    )
+    installment_plan: InstallmentPlanSummary | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Omitted when the bill has no approved installment schedule.",
     )
 
 

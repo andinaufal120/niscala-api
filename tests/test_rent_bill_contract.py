@@ -532,7 +532,10 @@ def any_rent_bill_schema(
 
 
 def test_rent_bill_has_exactly_its_fields(openapi: OpenApiDoc) -> None:
-    assert _property_names(openapi.component("RentBill")) == RENT_BILL_FIELDS
+    assert _property_names(openapi.component("RentBill")) == {
+        *RENT_BILL_FIELDS,
+        "installmentPlan",
+    }
 
 
 def test_rent_bill_requires_every_field(openapi: OpenApiDoc) -> None:
@@ -542,11 +545,30 @@ def test_rent_bill_requires_every_field(openapi: OpenApiDoc) -> None:
 def test_rent_bill_summary_has_exactly_the_rent_bill_fields_without_detail_only_fields(
     openapi: OpenApiDoc,
 ) -> None:
-    assert _property_names(openapi.component("RentBillSummary")) == SUMMARY_FIELDS
+    assert _property_names(openapi.component("RentBillSummary")) == {
+        *SUMMARY_FIELDS,
+        "installmentPlan",
+    }
 
 
 def test_rent_bill_summary_requires_every_field(openapi: OpenApiDoc) -> None:
     assert set(openapi.component("RentBillSummary")["required"]) == SUMMARY_FIELDS
+
+
+def test_optional_installment_summary_carries_balance_and_next_due_date(
+    openapi: OpenApiDoc, any_rent_bill_schema: dict[str, Any]
+) -> None:
+    property_ = any_rent_bill_schema["properties"]["installmentPlan"]
+    schema = openapi.resolve(
+        nullable_inner(property_) if "anyOf" in property_ else property_
+    )
+    properties = schema["properties"]
+    assert {"paidAmount", "remainingAmount", "overdueAmount", "nextDueDate"} <= set(
+        properties
+    )
+    for name in ("paidAmount", "remainingAmount", "overdueAmount"):
+        assert properties[name]["type"] == "integer"
+    _assert_date_string(nullable_inner(properties["nextDueDate"]))
 
 
 def test_rent_bill_id_is_uuid_string(any_rent_bill_schema: dict[str, Any]) -> None:

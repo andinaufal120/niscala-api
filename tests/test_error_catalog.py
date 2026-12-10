@@ -20,6 +20,7 @@ SPEC_CODES = {
     "ACCOUNT_INACTIVE": 403,
     "EMAIL_NOT_VERIFIED": 403,
     "FORBIDDEN": 403,
+    "INSTALLMENT_REVIEW_FORBIDDEN": 403,
     "NO_ACTIVE_LEASE": 403,
     "PASSWORD_LOGIN_REQUIRED": 403,
     "PROPERTY_LIMIT_REACHED": 403,
@@ -29,6 +30,9 @@ SPEC_CODES = {
     "ROOM_READ_ONLY": 403,
     "COMPLAINT_NOT_FOUND": 404,
     "EMAIL_CHANGE_NOT_FOUND": 404,
+    "INSTALLMENT_PAYMENT_NOT_FOUND": 404,
+    "INSTALLMENT_PLAN_NOT_FOUND": 404,
+    "INSTALLMENT_REQUEST_NOT_FOUND": 404,
     "INVITATION_NOT_FOUND": 404,
     "MANAGER_NOT_FOUND": 404,
     "NOTIFICATION_NOT_FOUND": 404,
@@ -53,6 +57,15 @@ SPEC_CODES = {
     "GOOGLE_ACCOUNT_ALREADY_REGISTERED": 409,
     "GOOGLE_ALREADY_LINKED": 409,
     "GOOGLE_NOT_LINKED": 409,
+    "INSTALLMENT_BILL_NOT_ELIGIBLE": 409,
+    "INSTALLMENT_DUE_DATE_PASSED": 409,
+    "INSTALLMENT_PAYMENT_EXCEEDS_BALANCE": 409,
+    "INSTALLMENT_PAYMENT_NOT_PENDING": 409,
+    "INSTALLMENT_PAYMENT_NOT_RECORDED": 409,
+    "INSTALLMENT_PLAN_ACTIVE": 409,
+    "INSTALLMENT_REQUEST_ALREADY_PENDING": 409,
+    "INSTALLMENT_REQUEST_NOT_PENDING": 409,
+    "INSTALLMENT_REQUEST_STALE": 409,
     "INVITATION_EXPIRED": 409,
     "INVITATION_ROLE_MISMATCH": 409,
     "INVITATION_USED": 409,
@@ -85,6 +98,7 @@ SPEC_CODES = {
     "CURRENT_PASSWORD_INCORRECT": 422,
     "GOOGLE_ACCOUNT_MISMATCH": 422,
     "GOOGLE_EMAIL_UNVERIFIED": 422,
+    "INSTALLMENT_SCHEDULE_INVALID": 422,
     "KEPT_PROPERTIES_INVALID": 422,
     "KEPT_ROOMS_INVALID": 422,
     "MANAGER_NAME_NOT_EDITABLE": 422,
@@ -154,7 +168,6 @@ def api_error_literals() -> list[tuple[Path, int, str, int]]:
 
 def test_the_status_table_holds_exactly_the_documented_codes(catalog):
     assert set(catalog.ERROR_STATUS) == set(SPEC_CODES)
-    assert len(catalog.ERROR_STATUS) == 100
 
 
 @pytest.mark.parametrize(("code", "status"), sorted(SPEC_CODES.items()))
@@ -209,7 +222,6 @@ def test_the_routes_are_exactly_the_operations_of_the_document(catalog, app):
         for path, item in document["paths"].items()
         for method in item
     }
-    assert len(operations) == 88
     assert set(catalog.ROUTE_ERRORS) == operations
 
 
