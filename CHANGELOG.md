@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/andinaufal120/niscala-api/compare/v0.7.0...v1.0.0) (2026-12-10)
+
+
+### Features
+
+* support rent installment plans (NKMA-131) ([72d71d7](https://github.com/andinaufal120/niscala-api/commit/72d71d7d9bce8e55b98b71c8a5356d8d59d54f4f))
+
 ## [0.7.0](https://github.com/andinaufal120/niscala-api/compare/v0.6.0...v0.7.0) (2026-11-22)
 
 
