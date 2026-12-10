@@ -11,6 +11,8 @@ from app.models import (
     ComplaintPhoto,
     ComplaintStatusChange,
     EmergencyContact,
+    InstallmentPayment,
+    InstallmentRequest,
     Invitation,
     Lease,
     Manager,
@@ -83,16 +85,27 @@ def _purge_owner(db: Session, owner_id: UUID) -> None:
         db.scalars(select(RentBill.id).where(RentBill.lease_id.in_(lease_ids)))
     )
 
-    keys = list(
-        db.scalars(
-            select(RentBillReceipt.storage_key).where(
-                RentBillReceipt.rent_bill_id.in_(bill_ids)
+    keys = (
+        list(
+            db.scalars(
+                select(RentBillReceipt.storage_key).where(
+                    RentBillReceipt.rent_bill_id.in_(bill_ids)
+                )
             )
         )
-    ) + list(
-        db.scalars(
-            select(ComplaintPhoto.storage_key).where(
-                ComplaintPhoto.complaint_id.in_(complaint_ids)
+        + list(
+            db.scalars(
+                select(ComplaintPhoto.storage_key).where(
+                    ComplaintPhoto.complaint_id.in_(complaint_ids)
+                )
+            )
+        )
+        + list(
+            db.scalars(
+                select(InstallmentPayment.storage_key).where(
+                    InstallmentPayment.rent_bill_id.in_(bill_ids),
+                    InstallmentPayment.storage_key.is_not(None),
+                )
             )
         )
     )
@@ -101,6 +114,8 @@ def _purge_owner(db: Session, owner_id: UUID) -> None:
         db.info.setdefault(DELETE_AFTER_COMMIT, []).extend((store, key) for key in keys)
 
     statements = [
+        delete(InstallmentPayment).where(InstallmentPayment.rent_bill_id.in_(bill_ids)),
+        delete(InstallmentRequest).where(InstallmentRequest.rent_bill_id.in_(bill_ids)),
         delete(RentBillReceipt).where(RentBillReceipt.rent_bill_id.in_(bill_ids)),
         delete(RentBillStatusChange).where(
             RentBillStatusChange.rent_bill_id.in_(bill_ids)

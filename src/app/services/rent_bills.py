@@ -37,7 +37,13 @@ from app.schemas.payments import (
 )
 from app.schemas.properties import BankAccount
 from app.schemas.tenants import BillingCycle, RoomRef
-from app.services import leases, notifications, payment_patterns, tenants
+from app.services import (
+    installment_payments,
+    leases,
+    notifications,
+    payment_patterns,
+    tenants,
+)
 from app.services.rooms import natural_number_key
 from app.storage import FileStore, save_file
 
@@ -180,11 +186,17 @@ def _is_current(bill: RentBillRow, today: date) -> bool:
     return bill.period_start <= today <= bill.period_end
 
 
-def _summary(row: Row, today: date, has_receipt: bool) -> RentBillSummary:
+def _summary(
+    row: Row,
+    today: date,
+    has_receipt: bool,
+    installment_plan: installment_payments.PlanProjection | None = None,
+) -> RentBillSummary:
     bill, lease, room, prop, tenant = row
     status = PaymentStatus(bill.payment_status)
     unsettled = status in UPLOADABLE
     current = _is_current(bill, today)
+    days_overdue = max(0, (today - bill.due_date).days) if unsettled else 0
     return RentBillSummary(
         id=bill.id,
         tenant=TenantRef(id=lease.tenant_id, name=tenant.name),
@@ -201,9 +213,14 @@ def _summary(row: Row, today: date, has_receipt: bool) -> RentBillSummary:
             has_receipt=has_receipt,
             rejection_reason=bill.rejection_reason,
         ),
-        days_overdue=max(0, (today - bill.due_date).days) if unsettled else 0,
+        days_overdue=installment_plan.days_overdue
+        if installment_plan
+        else days_overdue,
         is_current=current,
-        can_upload_receipt=unsettled and prop.bank_name is not None,
+        can_upload_receipt=installment_plan is None
+        and unsettled
+        and prop.bank_name is not None,
+        installment_plan=installment_plan.summary if installment_plan else None,
     )
 
 
@@ -217,7 +234,11 @@ def _with_receipt(db: Session, bill_ids: Sequence[UUID]) -> set[UUID]:
 
 def _detail(db: Session, row: Row) -> RentBill:
     bill = row[0]
-    summary = _summary(row, today_jakarta(), bool(_with_receipt(db, [bill.id])))
+    today = today_jakarta()
+    plans = installment_payments.bill_projections(db, [bill.id], today)
+    summary = _summary(
+        row, today, bool(_with_receipt(db, [bill.id])), plans.get(bill.id)
+    )
     changes = db.execute(
         select(StatusChangeRow, UserAccount.name)
         .outerjoin(UserAccount, UserAccount.id == StatusChangeRow.actor_id)
@@ -269,10 +290,15 @@ def list_rent_bills(
             query.order_by(RentBillRow.period_start.desc(), RentBillRow.id)
         )
     ]
-    with_receipt = _with_receipt(db, [row[0].id for row in rows])
+    bill_ids = [row[0].id for row in rows]
+    with_receipt = _with_receipt(db, bill_ids)
     today = today_jakarta()
+    plans = installment_payments.bill_projections(db, bill_ids, today)
     return RentBillList(
-        items=[_summary(row, today, row[0].id in with_receipt) for row in rows]
+        items=[
+            _summary(row, today, row[0].id in with_receipt, plans.get(row[0].id))
+            for row in rows
+        ],
     )
 
 
@@ -301,8 +327,10 @@ def payment_overview(
             )
         )
     }
-    with_receipt = _with_receipt(db, [row[0].id for row in rows.values()])
+    bill_ids = [row[0].id for row in rows.values()]
+    with_receipt = _with_receipt(db, bill_ids)
     today = today_jakarta()
+    plans = installment_payments.bill_projections(db, bill_ids, today)
     return PaymentOverview(
         date=on,
         items=[
@@ -310,7 +338,10 @@ def payment_overview(
                 tenant=TenantRef(id=tenant.id, name=account.name),
                 room=RoomRef(id=room.id, number=room.number),
                 bill=_summary(
-                    rows[lease.id], today, rows[lease.id][0].id in with_receipt
+                    rows[lease.id],
+                    today,
+                    rows[lease.id][0].id in with_receipt,
+                    plans.get(rows[lease.id][0].id),
                 )
                 if lease.id in rows
                 else None,
@@ -359,6 +390,7 @@ def _record(
     rejection_reason: str | None = None,
     reason: str | None = None,
     manual: bool = False,
+    notify: bool = True,
 ) -> None:
     """Set the payment state of a bill and append the matching history entry.
 
@@ -369,6 +401,10 @@ def _record(
     bill.payment_method = method and method.value
     bill.paid_on = paid_on
     bill.rejection_reason = rejection_reason
+    if status == PaymentStatus.PAID:
+        from app.services.installment_requests import close_pending_request
+
+        close_pending_request(db, bill.id)
     change = StatusChangeRow(
         rent_bill_id=bill.id,
         status=status.value,
@@ -380,10 +416,11 @@ def _record(
     )
     db.add(change)
     db.flush()
-    try:
-        notify_status_change(db, bill, change)
-    except Exception:
-        logger.exception("Notifying about the status change of %s failed", bill.id)
+    if notify:
+        try:
+            notify_status_change(db, bill, change)
+        except Exception:
+            logger.exception("Notifying about the status change of %s failed", bill.id)
     payment_patterns.clear_summary(db, bill.lease_id)
 
 
@@ -415,6 +452,7 @@ def upload_receipt(
     a new key; the replaced file is deleted after the commit.
     """
     bill, _, _, prop, _ = _find(db, user, rent_bill_id, lock=True)
+    installment_payments.require_ordinary_bill(db, bill.id)
     if PaymentStatus(bill.payment_status) not in UPLOADABLE:
         raise ApiError(409, "RENT_BILL_NOT_UPLOADABLE")
     if prop.bank_name is None:
@@ -470,6 +508,7 @@ def verify_receipt(db: Session, user: UserAccount, rent_bill_id: UUID) -> RentBi
     RENT_BILL_NOT_FOUND, or 409 RENT_BILL_NOT_AWAITING_VERIFICATION.
     """
     bill = _find(db, user, rent_bill_id, lock=True)[0]
+    installment_payments.require_ordinary_bill(db, bill.id)
     _require_awaiting(bill)
     receipt = db.scalars(
         select(ReceiptRow).where(ReceiptRow.rent_bill_id == bill.id)
@@ -494,6 +533,7 @@ def reject_receipt(
     409 RENT_BILL_NOT_AWAITING_VERIFICATION.
     """
     bill = _find(db, user, rent_bill_id, lock=True)[0]
+    installment_payments.require_ordinary_bill(db, bill.id)
     _require_reason(reason)
     _require_awaiting(bill)
     _record(
@@ -516,6 +556,7 @@ def record_cash_payment(
     today in Asia/Jakarta, or 409 RENT_BILL_NOT_PAYABLE.
     """
     bill = _find(db, user, rent_bill_id, lock=True)[0]
+    installment_payments.require_ordinary_bill(db, bill.id)
     _require_not_future(received_on)
     if PaymentStatus(bill.payment_status) not in UPLOADABLE:
         raise ApiError(409, "RENT_BILL_NOT_PAYABLE")
@@ -542,6 +583,7 @@ def change_payment_status(
     RECEIVED_ON_IN_FUTURE.
     """
     bill = _find(db, user, rent_bill_id, lock=True)[0]
+    installment_payments.require_ordinary_bill(db, bill.id)
     status = PaymentStatus(data.status)
     _require_reason(data.reason)
     paid = status == PaymentStatus.PAID

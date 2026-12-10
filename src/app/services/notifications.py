@@ -1,16 +1,19 @@
 """Creating, pushing, listing and reading notifications, and the push settings."""
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import Select, String, cast, event, or_, select, text
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.selectable import Exists
 
 from app import push
 from app.db import get_engine
 from app.errors import ApiError
 from app.models import (
+    InstallmentRequest,
     Lease,
     ManagerAssignment,
     Property,
@@ -22,6 +25,13 @@ from app.models import Notification as NotificationRow
 from app.models import NotificationSetting as SettingRow
 from app.schemas.auth import UserRole
 from app.schemas.base import ApiModel
+from app.schemas.complaints import PropertyRef
+from app.schemas.installment_payments import (
+    InstallmentPayment,
+    InstallmentPaymentStatus,
+)
+from app.schemas.installments import InstallmentRequest as RequestSnapshot
+from app.schemas.installments import InstallmentRequestStatus
 from app.schemas.notifications import (
     Notification,
     NotificationCategory,
@@ -33,7 +43,12 @@ from app.schemas.notifications import (
     NotificationType,
     NotificationUrgencyScope,
 )
+from app.schemas.payments import PaymentMethod, PaymentStatus, TenantRef
+from app.schemas.tenants import RoomRef
 from app.services.sessions import _active_sessions_of
+
+if TYPE_CHECKING:
+    from app.services.rent_bills import Row
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +67,16 @@ CATEGORY_OF_TYPE = {
     NotificationType.TENANT_ACTIVATED: NotificationCategory.ACCOUNT_ACTIVITY,
     NotificationType.MANAGER_ACTIVATED: NotificationCategory.ACCOUNT_ACTIVITY,
 }
+INSTALLMENT_CATEGORIES = {
+    NotificationType.INSTALLMENT_REQUEST_SUBMITTED: NotificationCategory.RECEIPT_UPLOAD,
+    NotificationType.INSTALLMENT_REQUEST_DECIDED: NotificationCategory.PAYMENT_STATUS,
+    NotificationType.INSTALLMENT_DUE_DATE_REMINDER: NotificationCategory.BILLING,
+    NotificationType.INSTALLMENT_OVERDUE: NotificationCategory.BILLING,
+    NotificationType.INSTALLMENT_PAYMENT_CHANGED: NotificationCategory.PAYMENT_STATUS,
+    NotificationType.INSTALLMENT_RECEIPT_UPLOADED: NotificationCategory.RECEIPT_UPLOAD,
+    NotificationType.INSTALLMENT_CASH_PAYMENT_RECORDED: NotificationCategory.ACCOUNT_ACTIVITY,
+}
+CATEGORY_OF_TYPE.update(INSTALLMENT_CATEGORIES)
 
 STAFF_CATEGORIES = [
     NotificationCategory.NEW_COMPLAINT,
@@ -73,7 +98,18 @@ CATEGORIES_OF_ROLE = {
 REMINDER_DAYS = 3
 
 # Fields of `Notification` that hold the facts of the event.
-FACT_FIELDS = ("rent_bill", "complaint", "tenant", "room", "property", "actor_name")
+FACT_FIELDS = (
+    "rent_bill",
+    "complaint",
+    "tenant",
+    "room",
+    "property",
+    "actor_name",
+    "installment_request_id",
+    "installment_request_status",
+    "installment_payment_id",
+    "installment_payment_status",
+)
 
 
 def management_of(db: Session, property_id: UUID) -> list[UUID]:
@@ -87,7 +123,9 @@ def management_of(db: Session, property_id: UUID) -> list[UUID]:
     return [*owner_id, *managers]
 
 
-def _fact(value: ApiModel | str | None) -> object:
+def _fact(value: ApiModel | str | UUID | None) -> object:
+    if isinstance(value, UUID):
+        return str(value)
     return (
         value.model_dump(mode="json", by_alias=True)
         if isinstance(value, ApiModel)
@@ -118,7 +156,8 @@ def _deliver(
         type_ = NotificationType(row.type)
         category = CATEGORY_OF_TYPE[type_]
         if (
-            type_ == NotificationType.BILL_OVERDUE
+            type_
+            in (NotificationType.BILL_OVERDUE, NotificationType.INSTALLMENT_OVERDUE)
             and db.get(UserAccount, row.recipient_id).role != UserRole.TENANT
         ):
             category = NotificationCategory.OVERDUE_BILL
@@ -133,11 +172,12 @@ def _deliver(
             )
             if scope != complaint_scope:
                 return
-        devices = db.scalars(
-            _active_sessions_of(row.recipient_id).where(
-                UserSession.push_token.is_not(None)
-            )
-        ).all()
+        devices_query = _active_sessions_of(row.recipient_id).where(
+            UserSession.push_token.is_not(None)
+        )
+        if type_ in INSTALLMENT_CATEGORIES:
+            devices_query = devices_query.where(UserSession.supports_installments)
+        devices = db.scalars(devices_query).all()
         notification = _schema(row)
         sender = push.get_push_sender()
     except Exception:
@@ -199,6 +239,10 @@ def notify(
     room: ApiModel | None = None,
     property_: ApiModel | None = None,
     actor_name: str | None = None,
+    installment_request_id: UUID | None = None,
+    installment_request_status: InstallmentRequestStatus | None = None,
+    installment_payment_id: UUID | None = None,
+    installment_payment_status: InstallmentPaymentStatus | None = None,
 ) -> None:
     """Store one notification per recipient and push it to their devices.
 
@@ -213,6 +257,10 @@ def notify(
         "room": room,
         "property": property_,
         "actor_name": actor_name,
+        "installment_request_id": installment_request_id,
+        "installment_request_status": installment_request_status,
+        "installment_payment_id": installment_payment_id,
+        "installment_payment_status": installment_payment_status,
     }
     payload = {name: _fact(value) for name, value in facts.items()}
     try:
@@ -257,6 +305,163 @@ def push_high_urgency_complaint(db: Session, complaint_id: UUID) -> None:
         _deliver(db, row, NotificationUrgencyScope.HIGH_ONLY)
 
 
+def _has_installment_plan() -> Exists:
+    return (
+        select(InstallmentRequest.id)
+        .where(
+            InstallmentRequest.rent_bill_id == RentBill.id,
+            InstallmentRequest.status == InstallmentRequestStatus.APPROVED,
+        )
+        .exists()
+    )
+
+
+def _installment_event(
+    db: Session,
+    row: Row,
+    type_: NotificationType,
+    recipients: list[UUID],
+    *,
+    installment_due: date | None = None,
+    installment_amount: int | None = None,
+    days_overdue: int = 0,
+    request: RequestSnapshot | None = None,
+    payment: InstallmentPayment | None = None,
+    actor_name: str | None = None,
+) -> None:
+    bill, lease, room, prop, tenant = row
+    facts = NotificationRentBill(
+        rent_bill_id=bill.id,
+        period_start=bill.period_start,
+        period_end=bill.period_end,
+        due_date=installment_due if installment_due is not None else bill.due_date,
+        amount=installment_amount if installment_amount is not None else bill.amount,
+        payment_status=PaymentStatus(bill.payment_status),
+        payment_method=payment.method if payment is not None else None,
+        reason=payment.reason if payment is not None else None,
+        days_overdue=days_overdue,
+    )
+    notify(
+        db,
+        recipients,
+        type_,
+        prop.id,
+        rent_bill=facts,
+        tenant=TenantRef(id=lease.tenant_id, name=tenant.name),
+        room=RoomRef(id=room.id, number=room.number),
+        property_=PropertyRef(id=prop.id, name=prop.name),
+        actor_name=actor_name,
+        installment_request_id=request.id if request is not None else None,
+        installment_request_status=request.status if request is not None else None,
+        installment_payment_id=payment.id if payment is not None else None,
+        installment_payment_status=payment.status if payment is not None else None,
+    )
+
+
+def notify_installment_request(db: Session, row: Row, request: RequestSnapshot) -> None:
+    """Tell management about a pending proposal or the Tenant about its decision."""
+    if request.status == InstallmentRequestStatus.PENDING:
+        type_ = NotificationType.INSTALLMENT_REQUEST_SUBMITTED
+        recipients = management_of(db, row[3].id)
+    else:
+        type_ = NotificationType.INSTALLMENT_REQUEST_DECIDED
+        recipients = [row[4].id]
+    _installment_event(db, row, type_, recipients, request=request)
+
+
+def notify_installment_payment(
+    db: Session,
+    row: Row,
+    payment: InstallmentPayment,
+    actor: UserAccount,
+    type_: NotificationType,
+) -> None:
+    """Notify management of an upload or the Tenant of a reviewed payment."""
+    prop = row[3]
+    recipients = (
+        management_of(db, prop.id)
+        if type_ == NotificationType.INSTALLMENT_RECEIPT_UPLOADED
+        else [row[4].id]
+    )
+    _installment_event(
+        db, row, type_, recipients, installment_amount=payment.amount, payment=payment
+    )
+    if (
+        actor.role == UserRole.MANAGER
+        and payment.method == PaymentMethod.CASH
+        and payment.status == InstallmentPaymentStatus.RECORDED
+    ):
+        _installment_event(
+            db,
+            row,
+            NotificationType.INSTALLMENT_CASH_PAYMENT_RECORDED,
+            [prop.owner_id],
+            installment_amount=payment.amount,
+            payment=payment,
+            actor_name=actor.name,
+        )
+
+
+def _send_installment_notices(
+    db: Session, today: date, *, overdue: bool = False
+) -> int:
+    from app.services import installment_payments, rent_bills
+
+    type_ = (
+        NotificationType.INSTALLMENT_OVERDUE
+        if overdue
+        else NotificationType.INSTALLMENT_DUE_DATE_REMINDER
+    )
+    rows = db.execute(
+        rent_bills._rows()
+        .where(
+            RentBill.payment_status != PaymentStatus.PAID,
+            Lease.ended_at.is_(None),
+            _has_installment_plan(),
+        )
+        .order_by(RentBill.id)
+        .with_for_update(of=RentBill)
+    ).all()
+    if not rows:
+        return 0
+    bill_ids = [row[0].id for row in rows]
+    projections = installment_payments.bill_projections(db, bill_ids, today)
+    event_bill = NotificationRow.payload["rent_bill"]["rentBillId"].as_string()
+    event_due = NotificationRow.payload["rent_bill"]["dueDate"].as_string()
+    notified = set(
+        db.execute(
+            select(event_bill, event_due).where(
+                NotificationRow.type == type_,
+                event_bill.in_([str(bill_id) for bill_id in bill_ids]),
+            )
+        ).all()
+    )
+    count = 0
+    for row in rows:
+        upcoming = projections[row[0].id].installments
+        for item in upcoming:
+            days_until_due = (item.due_date - today).days
+            due = days_until_due < 0 if overdue else 0 < days_until_due <= REMINDER_DAYS
+            if not item.remaining_amount or not due:
+                continue
+            if (str(row[0].id), item.due_date.isoformat()) in notified:
+                continue
+            recipients = [row[4].id]
+            if overdue:
+                recipients.extend(management_of(db, row[3].id))
+            _installment_event(
+                db,
+                tuple(row),
+                type_,
+                recipients,
+                installment_due=item.due_date,
+                installment_amount=item.remaining_amount,
+                days_overdue=max(0, -days_until_due),
+            )
+            count += 1
+    return count
+
+
 def _unnotified_bills(db: Session, type_: NotificationType) -> list:
     """Return the rows of unpaid or rejected bills of active leases never notified as `type_`."""
     from app.services import rent_bills
@@ -273,6 +478,7 @@ def _unnotified_bills(db: Session, type_: NotificationType) -> list:
     query = rent_bills._rows().where(
         RentBill.payment_status.in_([s.value for s in rent_bills.UPLOADABLE]),
         Lease.ended_at.is_(None),
+        ~_has_installment_plan(),
         ~already,
     )
     return [tuple(row) for row in db.execute(query)]
@@ -351,7 +557,7 @@ def send_due_date_reminders(db: Session) -> int:
     from app.services import rent_bills
 
     today = rent_bills.today_jakarta()
-    count = 0
+    count = _send_installment_notices(db, today)
     for row in _unnotified_bills(db, NotificationType.DUE_DATE_REMINDER):
         bill = row[0]
         lead = bill.due_date - timedelta(days=REMINDER_DAYS)
@@ -372,7 +578,7 @@ def send_overdue_notices(db: Session) -> int:
     from app.services import rent_bills
 
     today = rent_bills.today_jakarta()
-    count = 0
+    count = _send_installment_notices(db, today, overdue=True)
     for row in _unnotified_bills(db, NotificationType.BILL_OVERDUE):
         if today > row[0].due_date:
             management = management_of(db, row[3].id)
@@ -382,12 +588,16 @@ def send_overdue_notices(db: Session) -> int:
     return count
 
 
-def _visible_to(user: UserAccount) -> Select[tuple[NotificationRow]]:
+def _visible_to(
+    user: UserAccount, supports_installments: bool
+) -> Select[tuple[NotificationRow]]:
     """Select the user's notifications they may see.
 
     A Manager does not see those of properties they are no longer assigned to.
     """
     query = select(NotificationRow).where(NotificationRow.recipient_id == user.id)
+    if not supports_installments:
+        query = query.where(NotificationRow.type.not_in(INSTALLMENT_CATEGORIES))
     if user.role == UserRole.MANAGER:
         query = query.where(
             or_(
@@ -402,10 +612,12 @@ def _visible_to(user: UserAccount) -> Select[tuple[NotificationRow]]:
     return query
 
 
-def list_notifications(db: Session, user: UserAccount) -> NotificationList:
+def list_notifications(
+    db: Session, user: UserAccount, supports_installments: bool = False
+) -> NotificationList:
     """List the user's visible notifications, newest first, with the unread count."""
     rows = db.scalars(
-        _visible_to(user).order_by(
+        _visible_to(user, supports_installments).order_by(
             NotificationRow.created_at.desc(), NotificationRow.id.desc()
         )
     ).all()
@@ -415,13 +627,20 @@ def list_notifications(db: Session, user: UserAccount) -> NotificationList:
     )
 
 
-def mark_read(db: Session, user: UserAccount, notification_id: UUID) -> Notification:
+def mark_read(
+    db: Session,
+    user: UserAccount,
+    notification_id: UUID,
+    supports_installments: bool = False,
+) -> Notification:
     """Mark one of the user's visible notifications read; the first read time is kept.
 
     Raises 404 NOTIFICATION_NOT_FOUND for an unknown, foreign or hidden notification.
     """
     row = db.scalars(
-        _visible_to(user).where(NotificationRow.id == notification_id)
+        _visible_to(user, supports_installments).where(
+            NotificationRow.id == notification_id
+        )
     ).first()
     if row is None:
         raise ApiError(404, "NOTIFICATION_NOT_FOUND")
@@ -431,10 +650,16 @@ def mark_read(db: Session, user: UserAccount, notification_id: UUID) -> Notifica
     return _schema(row)
 
 
-def mark_all_read(db: Session, user: UserAccount) -> None:
+def mark_all_read(
+    db: Session, user: UserAccount, supports_installments: bool = False
+) -> None:
     """Mark the user's visible unread notifications read."""
     now = datetime.now(UTC)
-    for row in db.scalars(_visible_to(user).where(NotificationRow.read_at.is_(None))):
+    for row in db.scalars(
+        _visible_to(user, supports_installments).where(
+            NotificationRow.read_at.is_(None)
+        )
+    ):
         row.read_at = now
     db.flush()
 
@@ -503,7 +728,10 @@ def replace_settings(
     return get_settings(db, user)
 
 
-def register_push_token(db: Session, session: UserSession, token: str) -> None:
+def register_push_token(
+    db: Session, session: UserSession, token: str, supports_installments: bool = False
+) -> None:
     """Store the push token of the session, replacing any earlier one. Flushes."""
     session.push_token = token
+    session.supports_installments = supports_installments
     db.flush()

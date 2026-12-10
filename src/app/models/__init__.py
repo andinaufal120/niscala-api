@@ -4,6 +4,8 @@ from app.models.base import Base
 from app.models.complaints import Complaint, ComplaintPhoto, ComplaintStatusChange
 from app.models.email_change import EmailChangeRequest
 from app.models.email_verification import EmailVerificationCode
+from app.models.installment_payments import InstallmentPayment
+from app.models.installments import InstallmentRequest
 from app.models.login_failure import LoginFailure
 from app.models.managers import Manager
 from app.models.notifications import Notification, NotificationSetting
@@ -28,6 +30,8 @@ __all__ = [
     "EmailChangeRequest",
     "EmailVerificationCode",
     "EmergencyContact",
+    "InstallmentPayment",
+    "InstallmentRequest",
     "Invitation",
     "Lease",
     "LoginFailure",

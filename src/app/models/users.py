@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, false
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from app.models.base import Base
@@ -78,6 +78,9 @@ class UserSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reauthenticated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     push_token: Mapped[str | None]
+    supports_installments: Mapped[bool] = mapped_column(
+        default=False, server_default=false()
+    )
 
 
 class UsedRefreshToken(Base):

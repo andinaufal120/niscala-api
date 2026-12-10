@@ -14,6 +14,8 @@ from app.routers import (
     dashboard,
     google_play,
     health,
+    installment_payments,
+    installment_requests,
     invitations,
     jobs,
     links,
@@ -62,6 +64,8 @@ app.include_router(managers.router, dependencies=session)
 app.include_router(complaints.router, dependencies=session)
 app.include_router(complaints.categories_router, dependencies=session)
 app.include_router(rent_bills.router, dependencies=session)
+app.include_router(installment_payments.router, dependencies=session)
+app.include_router(installment_requests.router, dependencies=session)
 app.include_router(me.router, dependencies=session)
 app.include_router(dashboard.router, dependencies=session)
 app.include_router(notifications.router, dependencies=session)
