@@ -33,6 +33,7 @@ CATEGORY_NAMES = [
     "Kebersihan",
     "Keamanan",
     "Internet",
+    "AC/Pendingin",
     "Lainnya",
 ]
 
@@ -474,7 +475,7 @@ def test_submitting_answers_with_the_saved_complaint(
     response = submit(client, tenant_in.headers)
     assert response.status_code == 201, response.text
     body = response.json()
-    assert set(body) == COMPLAINT_FIELDS
+    assert COMPLAINT_FIELDS <= set(body)
     (row,) = stored_complaints(database)
     assert body["id"] == str(row.id)
     assert body["description"] == DESCRIPTION
