@@ -22,7 +22,7 @@ def periods(person) -> list[tuple[str, str]]:
 
 
 def test_the_daily_job_bills_the_current_period_at_the_lease_rent(world):
-    world.clock.set(TODAY)
+    world.clock.set(date(2026, 10, 19))
     site = build_site(world)
     owner = site.owner
     token = owner.add_tenant(
@@ -41,6 +41,7 @@ def test_the_daily_job_bills_the_current_period_at_the_lease_rent(world):
     assert budi.rent_bills() == []
     assert types_of(budi) == []
 
+    world.clock.set(TODAY)
     world.clock.run_daily_jobs()
 
     (bill,) = budi.rent_bills()
@@ -158,7 +159,7 @@ def test_a_tenant_who_has_not_activated_is_billed_too(world):
 
 
 def test_no_bill_for_a_lease_without_a_start_date_or_an_ended_lease(world):
-    world.clock.set(TODAY)
+    world.clock.set(date(2026, 9, 30))
     site = build_site(world)
     owner = site.owner
     owner.add_tenant(site.rooms["A1"], "Undated Tenant", "081211111111")
@@ -175,7 +176,9 @@ def test_no_bill_for_a_lease_without_a_start_date_or_an_ended_lease(world):
         lease={"startDate": date(2026, 10, 1)},
     )
     owner.delete(f"/tenants/{gone.id}", expect=204)
+    assert owner.rent_bills() == []
 
+    world.clock.set(TODAY)
     world.clock.run_daily_jobs()
 
     assert [b["tenant"]["id"] for b in owner.rent_bills()] == [kept.id]
@@ -540,7 +543,7 @@ def test_the_overdue_notice_goes_to_the_managers_of_that_property_only(world):
 
 
 def test_a_tenant_with_two_tenancies_gets_the_notifications_of_both(world, database):
-    world.clock.set(TODAY)
+    world.clock.set(date(2026, 10, 22))
     site = build_site(world)
     owner = site.owner
     budi = join(
@@ -556,6 +559,8 @@ def test_a_tenant_with_two_tenancies_gets_the_notifications_of_both(world, datab
         budi,
         lease={"startDate": TODAY, "gracePeriodDays": 5, "rent": 800_000},
     )
+
+    assert budi.rent_bills() == []
 
     run_jobs_on(world, database, TODAY)
 
