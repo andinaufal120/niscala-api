@@ -7,7 +7,8 @@ from conftest import COMPLAINT_ID, NOT_A_UUID, ROOM_ID, OpenApiDoc, nullable_inn
 
 COMPLAINT_PATHS = {
     "/complaints": {"post", "get"},
-    "/complaints/{complaintId}": {"get"},
+    "/complaints/{complaintId}": {"get", "patch"},
+    "/complaints/{complaintId}/withdrawals": {"post"},
     "/complaints/{complaintId}/status-changes": {"post"},
     "/complaints/{complaintId}/classification": {"put"},
     "/complaints/{complaintId}/photo": {"put", "get"},
@@ -68,7 +69,6 @@ COMPLAINT_PATH_PARAMETERS = [
 # Operations that take no path parameter.
 NO_PARAMETER_OPERATIONS = [
     pytest.param("post", "/complaints", id="create_complaint"),
-    pytest.param("get", "/complaints", id="list_complaints"),
     pytest.param("get", "/complaint-categories", id="list_complaint_categories"),
 ]
 
@@ -185,6 +185,15 @@ def test_collection_operation_declares_no_parameters(
     openapi: OpenApiDoc, method: str, path: str
 ) -> None:
     assert openapi.operation(method, path).get("parameters", []) == []
+
+
+def test_list_complaints_declares_optional_filters(openapi: OpenApiDoc) -> None:
+    parameters = openapi.operation("get", "/complaints")["parameters"]
+    assert {parameter["name"] for parameter in parameters} == {
+        "propertyId", "urgency", "status"
+    }
+    assert all(parameter["in"] == "query" for parameter in parameters)
+    assert all(not parameter.get("required", False) for parameter in parameters)
 
 
 # Request and response schema references
@@ -359,11 +368,11 @@ def test_complaint_classification_state_is_string_enum_of_its_states(
 # ComplaintInput
 
 
-def test_complaint_input_has_exactly_description_and_room_id(
+def test_complaint_input_has_required_fields_and_optional_tenant_urgency(
     openapi: OpenApiDoc,
 ) -> None:
     schema = openapi.component("ComplaintInput")
-    assert _property_names(schema) == {"description", "roomId"}
+    assert _property_names(schema) == {"description", "roomId", "tenantUrgency"}
     assert set(schema["required"]) == {"description", "roomId"}
 
 
