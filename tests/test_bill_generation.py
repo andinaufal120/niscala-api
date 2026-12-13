@@ -28,7 +28,7 @@ from rent_bill_support import (
     parse_time,
     stored_changes,
 )
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 
 TODAY = date(2026, 3, 15)
@@ -1174,6 +1174,49 @@ def test_invitation_failure_still_saves_the_eligible_lease_and_bill(
     (bill,) = stored_bills(database)
     assert bill.period_start == TODAY
     assert len(bill_issued_rows(database)) == 1
+
+
+@pytest.mark.parametrize("is_edit", [False, True], ids=["create", "edit"])
+def test_a_failed_notification_lookup_keeps_the_saved_lease_and_bill(
+    app, client, database, today_is, site, add_editable_lease, sign_in, pushes, is_edit
+):
+    if is_edit:
+        tenant = add_editable_lease(start_date=None)
+        snapshot = editable_tenant(client, site, tenant)
+        signed_in = sign_in(tenant.user)
+        edit_session(database, signed_in.session_id, push_token="tenant-device")
+
+    lookup_attempts = []
+
+    def fail_lookup(conn, cursor, statement, parameters, context, executemany):
+        if "rent_bills.id in (" in statement.lower():
+            lookup_attempts.append(statement)
+            return "SELECT 1 / 0", ()
+        return statement, parameters
+
+    terms = lease_terms(TODAY)
+    tolerant = TestClient(app, raise_server_exceptions=False)
+    event.listen(database, "before_cursor_execute", fail_lookup, retval=True)
+    try:
+        if is_edit:
+            response = update_tenant(tolerant, site, snapshot, terms)
+        else:
+            response = create_tenant(tolerant, site, terms)
+    finally:
+        event.remove(database, "before_cursor_execute", fail_lookup)
+
+    assert len(lookup_attempts) == 1
+    assert response.status_code == (200 if is_edit else 201), response.text
+    assert response.json()["lease"]["startDate"] == TODAY.isoformat()
+    (bill,) = stored_bills(database)
+    assert bill.period_start == TODAY
+    assert bill.payment_status == "unpaid"
+    (change,) = stored_changes(database, bill)
+    assert change.status == "unpaid"
+    assert change.actor_id is None
+    assert not change.manual
+    assert bill_issued_rows(database) == []
+    assert pushes.attempts == []
 
 
 def test_the_daily_run_and_a_lease_edit_can_overlap_without_duplicates(
