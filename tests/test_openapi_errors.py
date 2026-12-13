@@ -77,6 +77,8 @@ OPERATIONS = {
     ("GET", "/complaints"): "200",
     ("POST", "/complaints"): "201",
     ("GET", "/complaints/{complaintId}"): "200",
+    ("PATCH", "/complaints/{complaintId}"): "200",
+    ("POST", "/complaints/{complaintId}/withdrawals"): "200",
     ("POST", "/complaints/{complaintId}/status-changes"): "201",
     ("PUT", "/complaints/{complaintId}/classification"): "200",
     ("PUT", "/complaints/{complaintId}/photo"): "200",
