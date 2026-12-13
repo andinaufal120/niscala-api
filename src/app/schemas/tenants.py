@@ -8,7 +8,10 @@ from pydantic import Field
 
 from app.schemas.base import VERSION_DESCRIPTION, ApiModel
 
-PHONE_DESCRIPTION = "Indonesian mobile number; returned as digits starting with 08."
+PHONE_DESCRIPTION = (
+    "Indonesian mobile number; input accepts 08, 628 or +628 followed by 8 to 11 "
+    "digits after removing spaces and dashes; returned as digits starting with 08."
+)
 
 
 class BillingCycle(StrEnum):
