@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_api_key: str | None = None
+    geoapify_api_key: str | None = None
     firebase_credentials: str | None = None
     invitation_base_url: str = "https://niscala.app"
     r2_account_id: str | None = None

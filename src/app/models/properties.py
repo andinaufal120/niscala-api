@@ -23,6 +23,11 @@ class Property(Base):
     owner_id: Mapped[UUID] = mapped_column(ForeignKey("user_accounts.id"))
     name: Mapped[str]
     address: Mapped[str]
+    address_provider: Mapped[str | None]
+    address_place_id: Mapped[str | None]
+    address_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
     view_only: Mapped[bool]
     bank_name: Mapped[str | None]
     bank_account_number: Mapped[str | None]
