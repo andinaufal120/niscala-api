@@ -254,7 +254,12 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", INSTALLMENT_REQUEST + "/decline"): INSTALLMENT_REQUEST_WRITE
     + ("INSTALLMENT_REVIEW_FORBIDDEN",),
     ("POST", "/invitations/acceptance-previews"): SESSION
-    + ("INVITATION_NOT_FOUND", *INVALID),
+    + (
+        "INVITATION_NOT_FOUND",
+        "INVITATION_EXPIRED",
+        "INVITATION_USED",
+        *INVALID,
+    ),
     ("POST", "/invitations/acceptances"): SESSION
     + (
         "INVITATION_NOT_FOUND",
@@ -281,7 +286,12 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
         *INVALID,
         "VERIFICATION_CODE_TOO_SOON",
     ),
-    ("POST", "/invitations/previews"): ("INVITATION_NOT_FOUND", *INVALID),
+    ("POST", "/invitations/previews"): (
+        "INVITATION_NOT_FOUND",
+        "INVITATION_EXPIRED",
+        "INVITATION_USED",
+        *INVALID,
+    ),
     ("GET", "/managers"): PROPERTY_SCOPED + INVALID,
     ("POST", "/managers"): PROPERTY_SCOPED + INVALID,
     ("DELETE", "/managers/{managerId}"): MANAGER_SCOPED + INVALID,

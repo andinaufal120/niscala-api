@@ -229,19 +229,25 @@ def _find(db: Session, token: str) -> _TenantLink | _ManagerLink:
     return _ManagerLink(db, invitation)
 
 
-def _require_usable(found: _TenantLink | _ManagerLink) -> None:
-    if found.status == InvitationLinkStatus.USED:
+def _require_usable(status: InvitationLinkStatus) -> None:
+    if status == InvitationLinkStatus.USED:
         raise ApiError(409, "INVITATION_USED")
-    if found.status == InvitationLinkStatus.EXPIRED:
+    if status == InvitationLinkStatus.EXPIRED:
         raise ApiError(409, "INVITATION_EXPIRED")
 
 
 def preview_invitation(db: Session, token: str) -> InvitationPreview:
-    """Describe an invitation link in any state.
+    """Describe a usable invitation link.
 
-    Raises 404 INVITATION_NOT_FOUND for an unknown token or a deleted invitee.
+    Raises 404 INVITATION_NOT_FOUND for an unknown token or a deleted invitee,
+    and 409 INVITATION_USED or INVITATION_EXPIRED for unusable links.
     """
-    return _find(db, token).preview(db)
+    found = _find(db, token)
+    _require_usable(found.status)
+    preview = found.preview(db)
+    preview = preview.model_copy(update={"status": found.status})
+    _require_usable(preview.status)
+    return preview
 
 
 def activate_with_password(
@@ -257,7 +263,7 @@ def activate_with_password(
     Flushes, never commits; the caller's transaction makes it all-or-nothing.
     """
     found = _find(db, data.token)
-    _require_usable(found)
+    _require_usable(found.status)
     if data.email is None:
         raise ApiError(422, "VALIDATION_FAILED", field="email")
     name = data.name.strip()
@@ -292,7 +298,7 @@ def activate_with_google(
     Flushes, never commits; the caller's transaction makes it all-or-nothing.
     """
     found = _find(db, data.token)
-    _require_usable(found)
+    _require_usable(found.status)
     identity = verify_google_token(verifier, data.id_token)
     require_new_google_identity(db, identity)
     contacts = _required_contacts(found, data.emergency_contacts)
@@ -359,20 +365,25 @@ def preview_acceptance(
 ) -> InvitationAcceptancePreview:
     """Check whether the caller's account can accept an invitation.
 
-    Raises 404 INVITATION_NOT_FOUND for an unknown token or a deleted invitee.
-    The blocker is ROLE_MISMATCH when the caller's role differs from the
+    Raises 404 INVITATION_NOT_FOUND for an unknown token or a deleted invitee,
+    and 409 INVITATION_USED or INVITATION_EXPIRED for unusable links. The
+    blocker is ROLE_MISMATCH when the caller's role differs from the
     invitation's.
     """
     found = _find(db, token)
+    _require_usable(found.status)
+    invitation = found.preview(db)
+    invitation = invitation.model_copy(update={"status": found.status})
+    _require_usable(invitation.status)
     blocker = None
     if found.role != caller.role:
         blocker = InvitationBlocker.ROLE_MISMATCH
     return InvitationAcceptancePreview(
-        invitation=found.preview(db),
+        invitation=invitation,
         account_name=caller.name,
         account_email=caller.email,
         account_role=caller.role,
-        can_accept=found.status == InvitationLinkStatus.VALID and blocker is None,
+        can_accept=invitation.status == InvitationLinkStatus.VALID and blocker is None,
         blocker=blocker,
     )
 
@@ -392,7 +403,7 @@ def accept_invitation(
     commits.
     """
     found = _find(db, data.token)
-    _require_usable(found)
+    _require_usable(found.status)
     if found.role != caller.role:
         raise ApiError(409, "INVITATION_ROLE_MISMATCH")
     if isinstance(found, _TenantLink):
