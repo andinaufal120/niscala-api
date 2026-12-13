@@ -232,7 +232,12 @@ def property_input_schema(openapi: OpenApiDoc) -> dict[str, Any]:
 def test_property_input_has_exactly_its_fields(
     property_input_schema: dict[str, Any],
 ) -> None:
-    assert _property_names(property_input_schema) == {"name", "address", "bankAccount", "addressPlaceId"}
+    assert _property_names(property_input_schema) == {
+        "name",
+        "address",
+        "bankAccount",
+        "addressPlaceId",
+    }
 
 
 def test_property_input_requires_only_name_and_address(
