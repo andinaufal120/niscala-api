@@ -20,17 +20,22 @@ def assert_minimal_error(response, status, code):
 
 
 @pytest.mark.parametrize("role", ["tenant", "manager"])
-@pytest.mark.parametrize("state,code", [
-    ("expired", "INVITATION_EXPIRED"),
-    ("used", "INVITATION_USED"),
-    ("replaced", "INVITATION_USED"),
-    ("used_and_expired", "INVITATION_USED"),
-])
+@pytest.mark.parametrize(
+    "state,code",
+    [
+        ("expired", "INVITATION_EXPIRED"),
+        ("used", "INVITATION_USED"),
+        ("replaced", "INVITATION_USED"),
+        ("used_and_expired", "INVITATION_USED"),
+    ],
+)
 def test_invalid_preview_never_discloses_details(
     client, database, scene, make_tenant, make_manager, make_room, role, state, code
 ):
     if role == "tenant":
-        invitation = make_tenant(make_room(scene.prop, number="Z9"), name="Private Tenant")
+        invitation = make_tenant(
+            make_room(scene.prop, number="Z9"), name="Private Tenant"
+        )
     else:
         invitation = make_manager(scene.owner, [scene.prop], name="Private Manager")
     now = datetime.now(UTC)
@@ -54,8 +59,15 @@ def test_invalid_preview_never_discloses_details(
 @pytest.mark.parametrize("role", ["tenant", "manager"])
 @pytest.mark.parametrize("signed_in", [False, True], ids=["public", "acceptance"])
 def test_a_link_that_expires_during_preview_never_discloses_details(
-    client, database, scene, make_tenant, make_manager, make_room,
-    monkeypatch, role, signed_in,
+    client,
+    database,
+    scene,
+    make_tenant,
+    make_manager,
+    make_room,
+    monkeypatch,
+    role,
+    signed_in,
 ):
     from app.services import activation
 
@@ -105,12 +117,16 @@ def test_unknown_invitation_stays_not_found(client, database, scene, signed_in):
     assert_minimal_error(response, 404, "INVITATION_NOT_FOUND")
 
 
-def test_valid_preview_and_role_blocker_remain_available(client, database, scene, make_manager):
+def test_valid_preview_and_role_blocker_remain_available(
+    client, database, scene, make_manager
+):
     invitation = make_manager(scene.owner, [scene.prop], name="Mira Manager")
     public = client.post(PUBLIC, json={"token": invitation.token})
     assert public.status_code == 200, public.text
     assert public.json()["status"] == "valid"
-    signed_in = client.post(SIGNED_IN, json={"token": invitation.token}, headers=scene.tenant_in.headers)
+    signed_in = client.post(
+        SIGNED_IN, json={"token": invitation.token}, headers=scene.tenant_in.headers
+    )
     assert signed_in.status_code == 200, signed_in.text
     assert signed_in.json()["invitation"] == public.json()
     assert signed_in.json()["blocker"] == "roleMismatch"

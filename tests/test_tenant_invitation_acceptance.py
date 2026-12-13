@@ -362,7 +362,9 @@ def test_an_expired_link_cannot_be_accepted_and_has_no_blocker(
     client, database, melati, make_room, make_tenant, make_renter
 ):
     stored = make_tenant(make_room(melati, number="B1"), expired=True)
-    assert_error(check(client, stored.token, make_renter(1).headers), 409, "INVITATION_EXPIRED")
+    assert_error(
+        check(client, stored.token, make_renter(1).headers), 409, "INVITATION_EXPIRED"
+    )
 
 
 def test_the_preview_of_a_deleted_records_link_is_not_found(
