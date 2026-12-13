@@ -16,6 +16,7 @@ COMPLAINT_CATEGORIES = (
     "Kebersihan",
     "Keamanan",
     "Internet",
+    "AC/Pendingin",
     "Lainnya",
 )
 

@@ -13,6 +13,7 @@ from fastapi import (
     Depends,
     File,
     Path,
+    Query,
     Response,
     UploadFile,
     status,
@@ -28,9 +29,12 @@ from app.schemas.complaints import (
     ComplaintCategoryList,
     ComplaintClassificationInput,
     ComplaintClassificationState,
+    ComplaintEditInput,
     ComplaintInput,
     ComplaintList,
     ComplaintStatusChangeInput,
+    ComplaintStatusFilter,
+    ComplaintUrgency,
 )
 from app.security import CurrentUser, get_verified_user
 from app.services import complaints
@@ -67,7 +71,7 @@ def create_complaint(
     The complaint is saved before it is classified in the background.
     """
     created = complaints.create_complaint(
-        db, caller.user, body.description, body.room_id
+        db, caller.user, body.description, body.room_id, body.tenant_urgency
     )
     # Commit now so the background task sees the row.
     db.commit()
@@ -79,15 +83,54 @@ def create_complaint(
 
 
 @router.get("")
-def list_complaints(caller: Reader, db: Db) -> ComplaintList:
-    """List the caller's complaints: a tenant's own, or those on accessible properties."""
-    return complaints.list_complaints(db, caller.user)
+def list_complaints(
+    caller: Reader,
+    db: Db,
+    property_id: Annotated[UUID | None, Query(alias="propertyId")] = None,
+    urgency: ComplaintUrgency | None = None,
+    status_filter: Annotated[
+        ComplaintStatusFilter | None, Query(alias="status")
+    ] = None,
+) -> ComplaintList:
+    """List the caller's complaints, with optional property, triage and status filters."""
+    return complaints.list_complaints(
+        db, caller.user, property_id, urgency, status_filter
+    )
 
 
 @router.get("/{complaintId}")
 def get_complaint(complaint_id: ComplaintId, caller: Reader, db: Db) -> Complaint:
     """Return a complaint's detail with its status history."""
     return complaints.get_complaint(db, caller.user, complaint_id)
+
+
+@router.patch("/{complaintId}")
+def edit_complaint(
+    complaint_id: ComplaintId,
+    body: ComplaintEditInput,
+    caller: Tenant,
+    db: Db,
+    classifier: Classifier,
+    background_tasks: BackgroundTasks,
+) -> Complaint:
+    """Correct the submitting tenant's complaint while it is new."""
+    edited, revision = complaints.edit_complaint(db, caller.user, complaint_id, body)
+    if revision is not None:
+        db.commit()
+        background_tasks.add_task(
+            complaints.classify_complaint,
+            edited.id,
+            edited.description,
+            classifier,
+            revision=revision,
+        )
+    return edited
+
+
+@router.post("/{complaintId}/withdrawals")
+def withdraw_complaint(complaint_id: ComplaintId, caller: Tenant, db: Db) -> Complaint:
+    """Withdraw the submitting tenant's complaint while it is new."""
+    return complaints.withdraw_complaint(db, caller.user, complaint_id)
 
 
 @router.post("/{complaintId}/status-changes", status_code=status.HTTP_201_CREATED)
@@ -97,7 +140,7 @@ def change_complaint_status(
     caller: Management,
     db: Db,
 ) -> Complaint:
-    """Move a complaint to its next status, optionally with a handling note."""
+    """Advance, resolve directly or reopen a complaint."""
     return complaints.change_complaint_status(db, caller.user, complaint_id, body)
 
 
