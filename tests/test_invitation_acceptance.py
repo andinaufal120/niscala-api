@@ -264,10 +264,7 @@ def test_an_expired_link_cannot_be_accepted_and_has_no_blocker(
     client, database, owner, melati, make_manager, caller
 ):
     stored = make_manager(owner, [melati], expired=True)
-    body = check(client, stored.token, caller.headers).json()
-    assert body["invitation"]["status"] == "expired"
-    assert body["canAccept"] is False
-    assert body["blocker"] is None
+    assert_error(check(client, stored.token, caller.headers), 409, "INVITATION_EXPIRED")
 
 
 @pytest.mark.parametrize("how", ["used", "invalidated", "activated", "both"])
@@ -281,20 +278,16 @@ def test_a_used_link_cannot_be_accepted_and_has_no_blocker(
         "both": {"used": True, "expired": True},
     }[how]
     stored = make_manager(owner, [melati], **options)
-    body = check(client, stored.token, caller.headers).json()
-    assert body["invitation"]["status"] == "used"
-    assert body["canAccept"] is False
-    assert body["blocker"] is None
+    assert_error(check(client, stored.token, caller.headers), 409, "INVITATION_USED")
 
 
 def test_a_replaced_link_cannot_be_accepted_but_the_new_one_can(
     client, database, manager, caller, owner_in
 ):
     new_token = token_of(regenerate(client, owner_in.headers, manager.id).json()["url"])
-    old = check(client, manager.token, caller.headers).json()
+    old = check(client, manager.token, caller.headers)
     new = check(client, new_token, caller.headers).json()
-    assert old["canAccept"] is False
-    assert old["invitation"]["status"] == "used"
+    assert_error(old, 409, "INVITATION_USED")
     assert new["canAccept"] is True
     assert new["invitation"]["status"] == "valid"
 
@@ -505,10 +498,7 @@ def test_the_acceptance_preview_after_acceptance_cannot_accept_again(
     client, database, manager, caller
 ):
     accept_ok(client, manager.token, caller.headers)
-    body = check(client, manager.token, caller.headers).json()
-    assert body["invitation"]["status"] == "used"
-    assert body["canAccept"] is False
-    assert body["blocker"] is None
+    assert_error(check(client, manager.token, caller.headers), 409, "INVITATION_USED")
 
 
 def test_accepting_a_renewed_link_works_and_the_old_one_is_used(

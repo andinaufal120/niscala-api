@@ -2919,6 +2919,12 @@ def regenerate(client, headers, tenant_id):
 
 def preview_status(client, token: str) -> str:
     response = client.post("/invitations/previews", json={"token": token})
+    if response.status_code == 409:
+        body = response.json()
+        assert set(body) == {"code", "field", "message"}
+        assert body["field"] is None
+        assert body["code"] in {"INVITATION_USED", "INVITATION_EXPIRED"}
+        return {"INVITATION_USED": "used", "INVITATION_EXPIRED": "expired"}[body["code"]]
     assert response.status_code == 200, response.text
     return response.json()["status"]
 

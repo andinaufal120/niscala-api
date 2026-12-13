@@ -355,20 +355,14 @@ def test_a_used_link_cannot_be_accepted_and_has_no_blocker(
 ):
     stored = make_link(database, make_room, make_tenant, melati, how)
     renter = make_renter(1)
-    body = check(client, stored.token, renter.headers).json()
-    assert body["invitation"]["status"] == "used"
-    assert body["canAccept"] is False
-    assert body["blocker"] is None
+    assert_error(check(client, stored.token, renter.headers), 409, "INVITATION_USED")
 
 
 def test_an_expired_link_cannot_be_accepted_and_has_no_blocker(
     client, database, melati, make_room, make_tenant, make_renter
 ):
     stored = make_tenant(make_room(melati, number="B1"), expired=True)
-    body = check(client, stored.token, make_renter(1).headers).json()
-    assert body["invitation"]["status"] == "expired"
-    assert body["canAccept"] is False
-    assert body["blocker"] is None
+    assert_error(check(client, stored.token, make_renter(1).headers), 409, "INVITATION_EXPIRED")
 
 
 def test_the_preview_of_a_deleted_records_link_is_not_found(
@@ -384,10 +378,7 @@ def test_the_preview_after_the_acceptance_cannot_accept_again(
 ):
     renter = make_renter(1)
     accept_ok(client, invited.token, renter.headers)
-    body = check(client, invited.token, renter.headers).json()
-    assert body["invitation"]["status"] == "used"
-    assert body["canAccept"] is False
-    assert body["blocker"] is None
+    assert_error(check(client, invited.token, renter.headers), 409, "INVITATION_USED")
 
 
 # Accepting: the record moves
