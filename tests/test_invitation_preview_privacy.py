@@ -27,10 +27,10 @@ def assert_minimal_error(response, status, code):
     ("used_and_expired", "INVITATION_USED"),
 ])
 def test_invalid_preview_never_discloses_details(
-    client, database, scene, make_tenant, make_manager, role, state, code
+    client, database, scene, make_tenant, make_manager, make_room, role, state, code
 ):
     if role == "tenant":
-        invitation = make_tenant(scene.room, name="Private Tenant")
+        invitation = make_tenant(make_room(scene.prop, number="Z9"), name="Private Tenant")
     else:
         invitation = make_manager(scene.owner, [scene.prop], name="Private Manager")
     now = datetime.now(UTC)
