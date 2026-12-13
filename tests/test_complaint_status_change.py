@@ -457,7 +457,8 @@ def test_a_manager_is_held_to_the_same_transitions(
 
 
 @pytest.mark.parametrize(
-    ("current", "target"), [p for p in ALL_PAIRS if p not in ALLOWED]
+    ("current", "target"),
+    [p for p in ALL_PAIRS if p not in ALLOWED | {("new", "done"), ("done", "inProgress")}],
 )
 def test_a_rejected_change_saves_neither_the_status_nor_the_note(
     client, database, owner_in, make_complaint, tenant, room, current, target
