@@ -22,9 +22,15 @@ COMPLAINT_CATEGORIES = (
 FINGERPRINT = re.compile(r"([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}", re.ASCII)
 
 
-class Settings(BaseSettings):
+class PublicApiDocsSettings(BaseSettings):
+    """Settings needed when constructing the application without runtime secrets."""
+
     model_config = SettingsConfigDict(extra="ignore", env_file=".env")
 
+    public_api_docs_enabled: bool = True
+
+
+class Settings(PublicApiDocsSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_api_key: str | None = None
     firebase_credentials: str | None = None

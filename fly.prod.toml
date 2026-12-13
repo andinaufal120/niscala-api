@@ -4,6 +4,9 @@
 app = 'niscala-api'
 primary_region = 'sin'
 
+[env]
+  PUBLIC_API_DOCS_ENABLED = 'false'
+
 [deploy]
   release_command = 'alembic upgrade head'
 
