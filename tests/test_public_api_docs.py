@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.mark.parametrize(
     ("flag", "expected_status"), [(None, 200), ("true", 200), ("false", 404)]
 )
-def test_public_documentation_routes_and_internal_schema(flag, expected_status, tmp_path):
+def test_public_documentation_routes_and_internal_schema(
+    flag, expected_status, tmp_path
+):
     # Import in a fresh process because the application is constructed at import.
     # No secrets or local .env file are needed to generate its contract.
     env = os.environ.copy()
@@ -23,14 +25,14 @@ def test_public_documentation_routes_and_internal_schema(flag, expected_status, 
         env.pop(key, None)
     if flag is not None:
         env["PUBLIC_API_DOCS_ENABLED"] = flag
-    code = '''
+    code = """
 import json
 from fastapi.testclient import TestClient
 from app.main import app
 client = TestClient(app)
 responses = {path: client.get(path).status_code for path in ("/docs", "/redoc", "/openapi.json")}
 print(json.dumps({"responses": responses, "schema": app.openapi()}))
-'''
+"""
     result = subprocess.run(
         [sys.executable, "-c", code],
         cwd=tmp_path,
@@ -57,4 +59,7 @@ def test_production_disables_public_docs_without_disabling_development():
         development = tomllib.load(file)
 
     assert str(production["env"]["PUBLIC_API_DOCS_ENABLED"]).lower() == "false"
-    assert str(development.get("env", {}).get("PUBLIC_API_DOCS_ENABLED", "true")).lower() == "true"
+    assert (
+        str(development.get("env", {}).get("PUBLIC_API_DOCS_ENABLED", "true")).lower()
+        == "true"
+    )
