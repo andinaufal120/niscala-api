@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from manager_invitation_support import edit_invitation, install_hook, stored_record
+from manager_support import assert_error
 from notification_support import (
     ACCEPTANCES,
     ACTIVATION,
@@ -208,7 +209,7 @@ def test_a_failing_tenant_hook_does_not_undo_the_activation(
     assert response.json()["account"]["email"] == EMAIL
     assert len(hook.calls) == 1
     preview = client.post("/invitations/previews", json={"token": tenant.token})
-    assert preview.json()["status"] == "used"
+    assert_error(preview, 409, "INVITATION_USED")
 
 
 class BrokenSender:
