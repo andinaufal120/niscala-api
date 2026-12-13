@@ -8,11 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import InstallmentRequest as RequestRow
-from app.models import ManagerAssignment, Property, RentBill, UserAccount
+from app.models import ManagerAssignment, Property, RentBill, Room, UserAccount
 from app.schemas.auth import UserRole
 from app.schemas.installments import (
     Installment,
     InstallmentRequest,
+    InstallmentRequestContext,
     InstallmentRequestList,
     InstallmentRequestStatus,
     InstallmentRevision,
@@ -63,7 +64,11 @@ def close_pending_request(db: Session, rent_bill_id: UUID) -> None:
     )
 
 
-def _render(request: RequestRow, can_decide: bool) -> InstallmentRequest:
+def _render(
+    request: RequestRow,
+    can_decide: bool,
+    context: InstallmentRequestContext | None = None,
+) -> InstallmentRequest:
     revisions = [InstallmentRevision.model_validate(row) for row in request.revisions]
     return InstallmentRequest(
         id=request.id,
@@ -73,6 +78,7 @@ def _render(request: RequestRow, can_decide: bool) -> InstallmentRequest:
         installments=revisions[-1].installments,
         revisions=revisions,
         can_decide=can_decide and request.status == PENDING,
+        context=context,
     )
 
 
@@ -118,19 +124,40 @@ def list_pending(db: Session, user: UserAccount) -> InstallmentRequestList:
     visible = (
         rent_bills._readable_by(user)
         .with_only_columns(
-            RentBill.id.label("bill_id"), Property.id.label("property_id")
+            RentBill.id.label("bill_id"),
+            Property.id.label("property_id"),
+            UserAccount.name.label("tenant_name"),
+            Room.number.label("room_number"),
+            Property.name.label("property_name"),
         )
         .subquery()
     )
     rows = db.execute(
-        select(RequestRow, visible.c.property_id)
+        select(
+            RequestRow,
+            visible.c.property_id,
+            visible.c.tenant_name,
+            visible.c.room_number,
+            visible.c.property_name,
+        )
         .join(visible, visible.c.bill_id == RequestRow.rent_bill_id)
         .where(RequestRow.status == PENDING)
         .order_by(RequestRow.created_at.desc(), RequestRow.id.desc())
     ).all()
-    allowed = _assignments(db, user, {property_id for _, property_id in rows})
+    allowed = _assignments(db, user, {row.property_id for row in rows})
     return InstallmentRequestList(
-        items=[_render(request, prop in allowed) for request, prop in rows]
+        items=[
+            _render(
+                row[0],
+                row.property_id in allowed,
+                InstallmentRequestContext(
+                    tenant_name=row.tenant_name,
+                    room_number=row.room_number,
+                    property_name=row.property_name,
+                ),
+            )
+            for row in rows
+        ]
     )
 
 

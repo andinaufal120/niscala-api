@@ -773,7 +773,7 @@ Property and room responses carry `editable` (false while view-only after a down
 
 | Method | Path | Behavior |
 |--------|------|----------|
-| GET | `/installment-requests` | Management's pending request queue. |
+| GET | `/installment-requests` | Management's pending request queue, with tenant name, room number and property name for each visible request. Per-bill request history does not include queue context. |
 | GET, POST | `/rent-bills/{rentBillId}/installment-requests` | List request history or submit a proposal. |
 | PUT | `/rent-bills/{rentBillId}/installment-requests/{requestId}` | Replace the current pending proposal. |
 | POST | `/rent-bills/{rentBillId}/installment-requests/{requestId}/withdrawal` | Withdraw a pending proposal. |
@@ -890,3 +890,4 @@ When work touches one of these items, stop and raise it in Plan mode. Items that
 | 18-11-2026 | UC-39 Delete own account added for Google Play: Tenant, Owner and Manager delete their own account after a recent re-authentication, `DELETE /me`. Deleting an account (UC-35 or UC-39) erases its personal data and keeps the Owner's bills, receipts and complaints without the name. An Owner whose Google Play subscription still renews is refused (`SUBSCRIPTION_AUTO_RENEWING`). Permission row added to §4. | NKMA-121 |
 | 20-11-2026 | Retention of a deleted Owner's data: a daily job deletes an Owner's records for good 90 days after the account was deleted (§8.5); subscription orders and the erased account row stay. §6 rule 8 and the notification retention note name the exception. | NKMA-122 |
 | 10-12-2026 | Added installment requests, approval permissions per Manager assignment, fixed schedules, individual payments and corrections, installment reminders and bill-based lateness, and compatibility rules for older Android clients. | NKMA-131 |
+| 13-12-2026 | The management installment request queue includes tenant, room and property names from its authorized scope. | NKMA-131 |
