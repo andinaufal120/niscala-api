@@ -212,7 +212,6 @@ def test_preview_of_a_link_that_expired_a_moment_ago_is_expired(
 def test_preview_of_a_used_link_reports_used(client, database, manager):
     edit_invitation(database, manager.token, used_at=datetime.now(UTC))
     assert_error(preview(client, manager.token), 409, "INVITATION_USED")
-    assert [p["name"] for p in body["properties"]] == ["Kos Anggrek", "Kos Melati"]
 
 
 def test_preview_of_an_invalidated_link_reports_used(client, database, manager):
