@@ -536,10 +536,17 @@ def notify_bills_issued(db: Session, bill_ids: list[UUID]) -> None:
 
     if not bill_ids:
         return
-    rows = [
-        tuple(row)
-        for row in db.execute(rent_bills._rows().where(RentBill.id.in_(bill_ids)))
-    ]
+    try:
+        with db.begin_nested():
+            rows = [
+                tuple(row)
+                for row in db.execute(
+                    rent_bills._rows().where(RentBill.id.in_(bill_ids))
+                )
+            ]
+    except Exception:
+        logger.exception("Looking up new bills for notification failed")
+        return
     for row in rows:
         try:
             _notify_bill(db, row, NotificationType.BILL_ISSUED, None)
