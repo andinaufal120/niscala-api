@@ -1,5 +1,9 @@
 """Scenarios of sign-up, login, sessions, passwords, Google, re-authentication and email change."""
 
+from datetime import UTC, datetime, timedelta
+
+from password_reset_support import freeze_reset_time
+
 from e2e.e2e_auth import (
     OTHER_PASSWORD,
     assert_error,
@@ -385,13 +389,16 @@ def test_password_reset_by_link_ends_every_session_and_works_once(world):
 
 
 def test_a_new_reset_link_replaces_the_previous_one_and_unknown_links_are_refused(
-    world,
+    world, monkeypatch
 ):
     world.owner_signs_up(email="rina@example.com")
-    for _ in range(2):
-        world.client.post(
+    issued_at = datetime.now(UTC)
+    for elapsed in (0, 60):
+        freeze_reset_time(monkeypatch, issued_at + timedelta(seconds=elapsed))
+        response = world.client.post(
             "/auth/password-reset-requests", json={"email": "rina@example.com"}
         )
+        assert response.status_code == 202, response.text
     old, new = (token_in(url) for _, url in world.stubs.mailbox.reset_links)
 
     assert_error(

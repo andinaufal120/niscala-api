@@ -28,6 +28,7 @@ __all__ = [
     "assert_error_code",
     "complete_reset",
     "expire_token",
+    "freeze_reset_time",
     "last_reset_token",
     "login",
     "preview_reset",
@@ -102,6 +103,21 @@ def snapshot(response) -> tuple:
         if name.lower() not in {"date", "x-request-id"}
     }
     return response.status_code, response.content, headers
+
+
+def freeze_reset_time(monkeypatch, instant: datetime) -> None:
+    """Fix the service clock so the cooldown boundary can be checked precisely."""
+
+    class ResetDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return (
+                instant.astimezone(tz)
+                if tz is not None
+                else instant.replace(tzinfo=None)
+            )
+
+    monkeypatch.setattr("app.services.password_reset.datetime", ResetDateTime)
 
 
 def stored_hash(database, user_id) -> str | None:

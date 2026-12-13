@@ -12,6 +12,7 @@ from password_reset_support import (
     assert_error_code,
     complete_reset,
     expire_token,
+    freeze_reset_time,
     login,
     preview_reset,
     refresh,
@@ -213,8 +214,12 @@ def test_a_used_link_cannot_be_previewed(client, database, owner, token):
     assert_error_code(preview_reset(client, token), 409, "PASSWORD_RESET_USED")
 
 
-def test_a_replaced_link_is_used_and_changes_nothing(client, database, owner, mailbox):
+def test_a_replaced_link_is_used_and_changes_nothing(
+    client, database, owner, mailbox, monkeypatch
+):
     first = start_reset(client, mailbox, EMAIL)
+    (issued,) = reset_rows(database, owner.id)
+    freeze_reset_time(monkeypatch, issued.created_at + timedelta(seconds=60))
     second = start_reset(client, mailbox, EMAIL)
     assert_error_code(complete_reset(client, first), 409, "PASSWORD_RESET_USED")
     assert_password_unchanged(client, database, owner)
@@ -242,11 +247,16 @@ def test_other_unused_links_of_the_account_stop_working(client, database, owner,
     )
 
 
-def test_a_new_request_after_completion_issues_a_working_link(
-    client, database, owner, token, mailbox
+def test_a_new_request_after_completion_and_cooldown_issues_a_working_link(
+    client, database, owner, token, mailbox, monkeypatch
 ):
     complete_reset(client, token)
+    assert request_reset(client, EMAIL).status_code == 202
+    assert len(mailbox.reset_links) == 1
+    (issued,) = reset_rows(database, owner.id)
+    freeze_reset_time(monkeypatch, issued.created_at + timedelta(seconds=60))
     again = start_reset(client, mailbox, EMAIL)
+    assert again != token
     assert complete_reset(client, again, "T7#vq9-lorem-ipsum").status_code == 204
     assert login(client, EMAIL, "T7#vq9-lorem-ipsum").status_code == 200
 
@@ -450,10 +460,14 @@ def test_used_wins_over_expired_for_a_used_link(client, database, owner, token):
     assert_error_code(complete_reset(client, token), 409, "PASSWORD_RESET_USED")
 
 
-def test_used_wins_over_expired_for_a_replaced_link(client, database, owner, mailbox):
+def test_used_wins_over_expired_for_a_replaced_link(
+    client, database, owner, mailbox, monkeypatch
+):
     first = start_reset(client, mailbox, EMAIL)
+    (issued,) = reset_rows(database, owner.id)
+    freeze_reset_time(monkeypatch, issued.created_at + timedelta(seconds=60))
     request_reset(client, EMAIL)
-    expire_token(database, reset_rows(database, owner.id)[0].id)
+    expire_token(database, issued.id)
     assert_error_code(complete_reset(client, first), 409, "PASSWORD_RESET_USED")
 
 
