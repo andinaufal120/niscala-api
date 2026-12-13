@@ -220,12 +220,20 @@ def test_text_edit_preserves_manual_triage(client, database, scene, complaint):
 
 
 def test_already_classified_text_is_invalidated_by_edit(client, database, scene, make_complaint, subscribe_owner, fake_classifier):
+    from app.schemas.complaints import AiComplaintClassification
+
     subscribe_owner(scene.owner, "pro")
+    fake_classifier.result = AiComplaintClassification(
+        category="Air", urgency="low", suggested_action="Check the tap"
+    )
     complaint = make_complaint(scene.tenant, scene.room, ai=("Listrik", "high", "Check wiring"))
-    result = update(client, scene.tenant_in.headers, complaint, description="The tap now leaks continuously.")
+    description = "The tap now leaks continuously."
+    result = update(client, scene.tenant_in.headers, complaint, description=description)
     assert result.status_code == 200, result.text
     after = get(client, scene.owner_in.headers, complaint)
-    assert after["classification"] is None or after["classification"]["category"] != "Listrik"
+    assert [call[0] for call in fake_classifier.calls] == [description]
+    assert after["classification"]["category"] == "Air"
+    assert after["classification"]["suggestedAction"] == "Check the tap"
 
 
 def test_old_app_wire_status_remains_decodable_after_withdrawal(client, database, scene, complaint):
