@@ -16,6 +16,8 @@ BANK = {
 BODY = {"name": "Kos Melati", "address": "Jl. Melati 5", "bankAccount": BANK}
 BODY_WITHOUT_BANK = {"name": "Kos Melati", "address": "Jl. Melati 5"}
 DETAIL_FIELDS = {
+    "addressVerified",
+    "addressPlaceId",
     "id",
     "name",
     "address",
@@ -28,6 +30,7 @@ DETAIL_FIELDS = {
     "version",
 }
 SUMMARY_FIELDS = {
+    "addressVerified",
     "id",
     "name",
     "address",
