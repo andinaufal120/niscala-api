@@ -394,6 +394,60 @@ def test_bill_and_request_ids_cannot_be_used_outside_their_scope(
         )
 
 
+def test_pending_queue_context_is_limited_to_authorized_properties(
+    client,
+    scene,
+    bill,
+    pending,
+    make_user,
+    make_property,
+    make_room,
+    make_verified_tenant,
+    make_rent_bill,
+    sign_in,
+):
+    owner_only_property = make_property(scene.owner, name="Kos Kenanga")
+    owner_only_tenant = make_verified_tenant(
+        make_room(owner_only_property, number="B4"), name="Dewi"
+    )
+    owner_only_bill = make_rent_bill(owner_only_tenant.lease)
+    owner_only = accepted(
+        propose(client, sign_in(owner_only_tenant.user).headers, owner_only_bill),
+        201,
+    )
+
+    foreign_property = make_property(make_user(), name="Kos Anggrek")
+    foreign_tenant = make_verified_tenant(
+        make_room(foreign_property, number="C8"), name="Lina"
+    )
+    foreign_bill = make_rent_bill(foreign_tenant.lease)
+    accepted(propose(client, sign_in(foreign_tenant.user).headers, foreign_bill), 201)
+
+    assigned_context = {
+        "tenantName": "Budi Tenant",
+        "roomNumber": "A1",
+        "propertyName": "Kos Melati",
+    }
+    manager_queue = queue(client, scene.manager_in.headers)
+    assert {item["id"]: item["context"] for item in manager_queue} == {
+        pending["id"]: assigned_context,
+    }
+    owner_queue = queue(client, scene.owner_in.headers)
+    assert {item["id"]: item["context"] for item in owner_queue} == {
+        pending["id"]: assigned_context,
+        owner_only["id"]: {
+            "tenantName": "Dewi",
+            "roomNumber": "B4",
+            "propertyName": "Kos Kenanga",
+        },
+    }
+
+    for caller in (scene.owner_in, scene.manager_in, scene.tenant_in):
+        (item,) = requests(client, caller.headers, bill)
+        assert item["id"] == pending["id"]
+        assert item.get("context") is None
+
+
 def test_owner_restricts_a_manager_on_one_property_and_can_restore_permission(
     client,
     scene,
