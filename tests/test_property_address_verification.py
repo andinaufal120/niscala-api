@@ -166,9 +166,10 @@ def test_search_is_owner_only(client, database, make_user, sign_in, geocoder):
 
 
 def test_existing_property_starts_unverified_and_remains_usable(client, database, owner_in, make_property):
-    from app.models import UserAccount
-    from sqlalchemy.orm import Session
     from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from app.models import UserAccount
 
     with Session(database, expire_on_commit=False) as db:
         owner = db.scalars(select(UserAccount).where(UserAccount.name == "Owner")).one()
