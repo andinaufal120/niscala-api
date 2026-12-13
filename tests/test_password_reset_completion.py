@@ -1,6 +1,8 @@
 """Setting a new password with a password-reset link."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier, Event
 
 import pytest
 from conftest import OpenApiDoc
@@ -13,6 +15,7 @@ from password_reset_support import (
     complete_reset,
     expire_token,
     freeze_reset_time,
+    last_reset_token,
     login,
     preview_reset,
     refresh,
@@ -22,6 +25,7 @@ from password_reset_support import (
     start_reset,
     stored_hash,
 )
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 from user_account_support import (
     get_row,
@@ -207,6 +211,117 @@ def test_using_the_link_twice_fails_the_second_time(client, database, owner, tok
         "PASSWORD_RESET_USED",
     )
     assert login(client, EMAIL, NEW_PASSWORD).status_code == 200
+
+
+def test_completion_locks_the_account_before_changing_reset_tokens(
+    client, database, owner, token
+):
+    steps = []
+
+    def record(conn, cursor, statement, params, context, executemany):
+        sql = " ".join(statement.lower().split())
+        if (
+            sql.startswith("select ")
+            and "user_accounts" in sql
+            and ("for update" in sql or "for no key update" in sql)
+        ):
+            steps.append("account locked")
+        if sql.startswith("update password_reset_tokens "):
+            steps.append("token changed")
+
+    event.listen(database, "before_cursor_execute", record)
+    try:
+        response = complete_reset(client, token)
+    finally:
+        event.remove(database, "before_cursor_execute", record)
+
+    assert response.status_code == 204, response.text
+    assert steps[:2] == ["account locked", "token changed"]
+
+
+def test_a_concurrent_replacement_keeps_the_new_link_usable(
+    client, database, owner, token, mailbox, monkeypatch
+):
+    (issued,) = reset_rows(database, owner.id)
+    freeze_reset_time(monkeypatch, issued.created_at + timedelta(seconds=60))
+    sending = Event()
+    checking_token = Event()
+    release_sender = Event()
+    original_send = mailbox.send_password_reset_link
+
+    def send_replacement(to, url):
+        original_send(to, url)
+        sending.set()
+        assert release_sender.wait(10), "replacement email was not released"
+
+    def token_lookup(statement):
+        sql = " ".join(statement.lower().split())
+        return (
+            sql.startswith("select ")
+            and "password_reset_tokens" in sql
+            and "token_hash" in sql
+        )
+
+    def before_lookup(conn, cursor, statement, params, context, executemany):
+        sql = statement.lower()
+        if token_lookup(statement) and "for " in sql:
+            checking_token.set()
+
+    def after_lookup(conn, cursor, statement, params, context, executemany):
+        if token_lookup(statement):
+            checking_token.set()
+
+    monkeypatch.setattr(mailbox, "send_password_reset_link", send_replacement)
+    event.listen(database, "before_cursor_execute", before_lookup)
+    event.listen(database, "after_cursor_execute", after_lookup)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replacement = pool.submit(request_reset, client, EMAIL)
+            try:
+                assert sending.wait(5), "replacement did not reach email delivery"
+                completion = pool.submit(complete_reset, client, token)
+                assert checking_token.wait(5), "completion did not look up the link"
+            finally:
+                release_sender.set()
+            issued_response = replacement.result(timeout=10)
+            completed_response = completion.result(timeout=10)
+    finally:
+        event.remove(database, "before_cursor_execute", before_lookup)
+        event.remove(database, "after_cursor_execute", after_lookup)
+
+    assert issued_response.status_code == 202, issued_response.text
+    assert_error_code(completed_response, 409, "PASSWORD_RESET_USED")
+    old, new = reset_rows(database, owner.id)
+    assert old.replaced_at is not None
+    assert old.used_at is None
+    assert new.replaced_at is None
+    assert new.used_at is None
+    assert len(mailbox.reset_links) == 2
+    assert_password_unchanged(client, database, owner)
+    assert complete_reset(client, last_reset_token(mailbox)).status_code == 204
+
+
+def test_concurrent_completions_use_the_link_only_once(client, database, owner, token):
+    ready = Barrier(2, timeout=5)
+    passwords = (NEW_PASSWORD, "T7#vq9-lorem-ipsum")
+
+    def complete(password):
+        ready.wait()
+        return complete_reset(client, token, password)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = [pool.submit(complete, password) for password in passwords]
+        responses = [future.result(timeout=10) for future in pending]
+
+    assert sorted(response.status_code for response in responses) == [204, 409]
+    for password, response in zip(passwords, responses, strict=True):
+        if response.status_code == 204:
+            assert login(client, EMAIL, password).status_code == 200
+        else:
+            assert_error_code(response, 409, "PASSWORD_RESET_USED")
+    (issued,) = reset_rows(database, owner.id)
+    assert issued.used_at is not None
+    assert issued.replaced_at is None
 
 
 def test_a_used_link_cannot_be_previewed(client, database, owner, token):
