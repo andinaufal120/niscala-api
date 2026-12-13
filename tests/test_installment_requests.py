@@ -445,7 +445,7 @@ def test_pending_queue_context_is_limited_to_authorized_properties(
     for caller in (scene.owner_in, scene.manager_in, scene.tenant_in):
         (item,) = requests(client, caller.headers, bill)
         assert item["id"] == pending["id"]
-        assert item.get("context") is None
+        assert "context" not in item
 
 
 def test_owner_restricts_a_manager_on_one_property_and_can_restore_permission(
