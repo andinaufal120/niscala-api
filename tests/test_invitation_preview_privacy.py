@@ -51,6 +51,50 @@ def test_invalid_preview_never_discloses_details(
         assert scene.room.number not in response.text
 
 
+@pytest.mark.parametrize("role", ["tenant", "manager"])
+@pytest.mark.parametrize("signed_in", [False, True], ids=["public", "acceptance"])
+def test_a_link_that_expires_during_preview_never_discloses_details(
+    client, database, scene, make_tenant, make_manager, make_room,
+    monkeypatch, role, signed_in,
+):
+    from app.services import activation
+
+    if role == "tenant":
+        invitation = make_tenant(
+            make_room(scene.prop, number="Z9"), name="Private Tenant"
+        )
+        link_class = activation._TenantLink
+    else:
+        invitation = make_manager(scene.owner, [scene.prop], name="Private Manager")
+        link_class = activation._ManagerLink
+
+    expires_at = datetime.now(UTC) + timedelta(minutes=1)
+    edit_invitation(database, invitation.token, expires_at=expires_at)
+    now = expires_at - timedelta(microseconds=1)
+
+    class PreviewClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    original_preview = link_class.preview
+
+    def preview_at_expiration(link, db):
+        nonlocal now
+        now = expires_at
+        return original_preview(link, db)
+
+    monkeypatch.setattr(activation, "datetime", PreviewClock)
+    monkeypatch.setattr(link_class, "preview", preview_at_expiration)
+    response = client.post(
+        SIGNED_IN if signed_in else PUBLIC,
+        json={"token": invitation.token},
+        headers=scene.tenant_in.headers if signed_in else {},
+    )
+
+    assert_minimal_error(response, 409, "INVITATION_EXPIRED")
+
+
 @pytest.mark.parametrize("signed_in", [False, True])
 def test_unknown_invitation_stays_not_found(client, database, scene, signed_in):
     response = client.post(
