@@ -190,7 +190,9 @@ def test_collection_operation_declares_no_parameters(
 def test_list_complaints_declares_optional_filters(openapi: OpenApiDoc) -> None:
     parameters = openapi.operation("get", "/complaints")["parameters"]
     assert {parameter["name"] for parameter in parameters} == {
-        "propertyId", "urgency", "status"
+        "propertyId",
+        "urgency",
+        "status",
     }
     assert all(parameter["in"] == "query" for parameter in parameters)
     assert all(not parameter.get("required", False) for parameter in parameters)
