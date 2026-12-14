@@ -44,7 +44,7 @@ from app.services.rooms import natural_number_key
 logger = logging.getLogger(__name__)
 
 TIMEZONE = ZoneInfo("Asia/Jakarta")
-PHONE_PATTERN = re.compile(r"(?:08|628)[0-9]{8,11}")
+PHONE_PATTERN = re.compile(r"(?:08|628|\+628)[0-9]{8,11}")
 
 type Found = tuple[TenantRow, UserAccount, LeaseRow, RoomRow]
 
@@ -54,11 +54,15 @@ def _invalid(field: str) -> ApiError:
 
 
 def normalize_phone(value: str, field: str) -> str:
-    """Strip spaces and dashes and return the number as digits starting with 08."""
+    """Strip spaces and dashes and return digits starting with 08."""
     digits = re.sub(r"[\s-]", "", value)
     if not PHONE_PATTERN.fullmatch(digits):
         raise _invalid(field)
-    return "08" + digits.removeprefix("628").removeprefix("08")
+    if digits.startswith("+628"):
+        return "08" + digits[4:]
+    if digits.startswith("628"):
+        return "08" + digits[3:]
+    return digits
 
 
 def _text(value: str, field: str) -> str:

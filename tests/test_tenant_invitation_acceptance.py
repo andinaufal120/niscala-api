@@ -800,7 +800,7 @@ def test_submitted_contacts_are_stored_with_normalized_phones(
     renter = make_renter(1)
     contacts = [
         {"name": "A", "relationship": "Ibu", "phone": "0812-3456-789"},
-        {"name": "B", "relationship": "Ayah", "phone": "62 812 3456 789"},
+        {"name": "B", "relationship": "Ayah", "phone": "+62 812-3456 789"},
     ]
     accept_ok(client, bare.token, renter.headers, emergencyContacts=contacts)
     assert contact_rows(database, bare.id) == [
@@ -838,7 +838,7 @@ def test_a_blank_contact_text_is_refused_and_nothing_is_saved(
 
 
 @pytest.mark.parametrize("index", [0, 1])
-@pytest.mark.parametrize("phone", ["+628123456789", "12345", "abc", "081234567"])
+@pytest.mark.parametrize("phone", ["+638123456789", "12345", "abc", "081234567"])
 def test_an_invalid_contact_phone_is_refused_and_nothing_is_saved(
     client, database, bare, make_renter, index, phone
 ):

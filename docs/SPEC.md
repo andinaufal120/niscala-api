@@ -313,6 +313,7 @@ Login and sign-up are preconditions, not use cases. All use cases assume a valid
 - **Owner** signs up and logs in with Google or a local password (FR-20).
 - **Tenant** activates through an invitation link shared by management. During activation the tenant completes whatever data management left empty, including email and at least 2 emergency contacts if management gave none, then chooses Google or a local password (FR-01). A person who already has a Tenant account can accept the link with that account, so one account may rent in several places.
 - **Manager** activates through an invitation link shared by the Owner, enters their own email, and chooses Google or a local password; a person who already has a Manager account can accept the link with that account (FR-26).
+- **Indonesian mobile numbers:** Tenant and Manager phone numbers and emergency-contact phone numbers accept `08`, `628` or `+628` followed by 8 to 11 digits after removing spaces and dashes. The API stores and returns digits starting with `08`.
 - **Profile menu (FR-30):** a Google-only user can add a local password. A password user can link Google, but only after logging in with the password. The app never links accounts automatically by matching email.
 - **Local password rules (NFR-11, NIST SP 800-63B Rev. 3, AAL1).** These apply only to accounts with a local password:
     - minimum 8 characters, and at least 64 accepted;
@@ -506,7 +507,7 @@ A suggestions endpoint returns the distinct facility tags already used on rooms 
 **UC-17 Delete room** (FR-12) · Rejected with `ROOM_HAS_ACTIVE_LEASE` (409) if the room has an active lease, view-only or not. A view-only room, or a room of a view-only property, can still be deleted, which frees a place under the plan limit. Rooms are soft-deleted.
 
 **UC-18 Add tenant** (FR-13) · Required: a room that is *Kosong*, name, phone number. Optional: occupation, emergency contacts, lease dates, billing cycle (default monthly from the lease start date), grace period (default 0), rent.
-- Phone number: MUST be an Indonesian mobile number: after removing spaces and dashes, `08` or `628` followed by 8 to 11 digits. Stored and returned as digits starting with `08`.
+- Phone number: MUST be an Indonesian mobile number: after removing spaces and dashes, `08`, `628` or `+628` followed by 8 to 11 digits. Stored and returned as digits starting with `08`.
 - Emergency contacts: 2 to 4, each with name, relationship and phone (same phone rule). Management may leave them empty while the account is *Belum Diaktifkan*; the Tenant then completes them during activation, which is rejected until there are 2 to 4 (§7). Exactly 1 contact is rejected with a field error.
 - Rent: per billing cycle (the amount of one bill), greater than 0. If omitted on a monthly lease, it is set to the room's base rate; other cycles require it.
 - Email is not set here; the Tenant fills it in during activation.
@@ -570,7 +571,7 @@ Without an active subscription, facts and flags are returned and the summary is 
 For each Manager-property assignment, the Owner can read and change whether that Manager can approve or decline installment requests. New and previously existing assignments default to allowed. An edit that keeps an assignment preserves the setting. Removing the assignment revokes access immediately. A restriction leaves request reading and installment payment actions available.
 
 **UC-27 Add manager** (FR-22) · Owner only. Required: name (the Manager's full name, which pre-fills the account until the Manager activates and may be corrected then), phone (WhatsApp) and at least one property; every property MUST belong to the Owner (`PROPERTY_NOT_FOUND`, 404, field `propertyIds.<index>`, otherwise; a property listed twice is a field error on `propertyIds`). Optional: a nickname, this Owner's own name for the Manager; the app shows the nickname when set, otherwise the name. Nickname and phone are kept per Owner; the name belongs to the Manager's account, shared by every Owner the Manager works for.
-- Phone number: the same rule as UC-18 (Indonesian mobile number, `08` or `628` followed by 8 to 11 digits after removing spaces and dashes; stored and returned as digits starting with `08`).
+- Phone number: the same rule as UC-18 (Indonesian mobile number, `08`, `628` or `+628` followed by 8 to 11 digits after removing spaces and dashes; stored and returned as digits starting with `08`).
 - Email is not set here and nothing is emailed; the Manager types their own email during activation (§7), so a Manager's email is empty until then.
 
 The account is created as *Belum Diaktifkan* and an invitation link is created and returned: single use, expiring 7 days after creation (§7). The Owner shares the link (copy, WhatsApp or QR). The response returns the Manager with the invitation.
@@ -822,6 +823,7 @@ When work touches one of these items, stop and raise it in Plan mode. Items that
 
 | Date       | Change                                                                                                                    | Decided in |
 |------------|---------------------------------------------------------------------------------------------------------------------------|------------|
+| 13-12-2026 | Indonesian mobile phone input accepts `+628` in addition to `08` and `628`; the API stores and returns digits starting with `08`. | NKMA-8 |
 | 15-10-2026 | Initial version, derived from the app's `docs/SPEC.md` and requirements baseline v1.1 (11-10-2026). Shared blocks marked. | NKMA-14    |
 | 15-10-2026 | U-9 partly decided: API messages are English with error codes; the app maps codes to Indonesian.                          | NKMA-14    |
 | 16-10-2026 | SRS v1.1 revision: Owner-only property writes and per-property bank account; room base rate, dimensions, facilities; rent per lease; complaint status split from classification state, one-step flow, urgency values, handling note, manual classification (UC-36); receipt JPG/PNG up to 5 MB; sessions (UC-37, UC-38); password blocklist. U-2 decided; U-10, U-14 narrowed; U-16, U-19, U-21 added. | NKMA-96 |

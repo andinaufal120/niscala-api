@@ -480,7 +480,7 @@ def test_required_contacts_are_stored_with_normalized_phones(
 ):
     contacts = [
         {"name": "A", "relationship": "Ibu", "phone": "0812-3456-789"},
-        {"name": "B", "relationship": "Ayah", "phone": "62 812 3456 789"},
+        {"name": "B", "relationship": "Ayah", "phone": "+62 812-3456 789"},
     ]
     activate(client, bare_tenant.token, emergencyContacts=contacts)
     rows = stored_contacts(database, bare_tenant.id)
@@ -519,7 +519,7 @@ def test_a_blank_contact_text_is_refused_and_nothing_is_saved(
 
 
 @pytest.mark.parametrize("index", [0, 1])
-@pytest.mark.parametrize("phone", ["+628123456789", "12345", "abc", "0712345678"])
+@pytest.mark.parametrize("phone", ["+638123456789", "12345", "abc", "0712345678"])
 def test_an_invalid_contact_phone_is_refused_and_nothing_is_saved(
     client, database, identity, bare_tenant, mailbox, index, phone
 ):
