@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.1.0](https://github.com/andinaufal120/niscala-api/compare/v1.0.0...v1.1.0) (2026-12-14)
+
+
+### Features
+
+* include context in the authorized installment review queue ([3679f36](https://github.com/andinaufal120/niscala-api/commit/3679f36e68fca6dd60897a3b29ac88ce5a3ce2a7))
+* integrate complaint workflow changes ([ee3cc86](https://github.com/andinaufal120/niscala-api/commit/ee3cc86675e955b9e326ce1abd223efaf88efc6e))
+* integrate installment review context ([1286025](https://github.com/andinaufal120/niscala-api/commit/128602581d0dc71759097fbf632c60bf683369f4))
+* integrate optional property address verification ([0c53e62](https://github.com/andinaufal120/niscala-api/commit/0c53e62149d4b6cd66f3ca37ef537682bd2d2979))
+* integrate the Niscala evaluation follow-up ([26732e8](https://github.com/andinaufal120/niscala-api/commit/26732e8ea9c26ecf9b508b32fc7da6c7f162e7a6))
+* support editable and withdrawable complaints and reopen actions ([2154e6c](https://github.com/andinaufal120/niscala-api/commit/2154e6caa6d3398b2fdb72fd0ab986645f1d3650))
+* verify property addresses with optional map search ([86d03d7](https://github.com/andinaufal120/niscala-api/commit/86d03d79b8d72e42af92af550382c90792583d17))
+
+
+### Bug Fixes
+
+* accept international Indonesian mobile numbers ([d9d08ff](https://github.com/andinaufal120/niscala-api/commit/d9d08ffb491cc8aaa1705eb5c0e344bbbb070b43))
+* disable public API documentation in production ([0b404f6](https://github.com/andinaufal120/niscala-api/commit/0b404f623d54369dd96fe11bec3a92b6e353d21c))
+* integrate API documentation production settings ([0ff0cd2](https://github.com/andinaufal120/niscala-api/commit/0ff0cd2b002d3d7170bc1fff92447198fc94d9dc))
+* integrate first bills on lease saves ([7ae6db5](https://github.com/andinaufal120/niscala-api/commit/7ae6db5742e90d51a2e3f203d801136308ff40ec))
+* integrate international Indonesian mobile numbers ([26760b0](https://github.com/andinaufal120/niscala-api/commit/26760b03becfc7294278a4d8750d0bfc63e612de))
+* integrate invitation preview privacy ([ede1f13](https://github.com/andinaufal120/niscala-api/commit/ede1f13e8c280995738aba8ab30548cc79454ba6))
+* integrate password reset delivery cooldown ([e5bbab2](https://github.com/andinaufal120/niscala-api/commit/e5bbab232b5f43cd63f9601e36804f2b7b55f390))
+* isolate first-bill notification failures from lease saves ([5b6d66c](https://github.com/andinaufal120/niscala-api/commit/5b6d66c3274a636c9cef324bde90c83011dd19cc))
+* issue the first current-period bill on lease save ([717cf05](https://github.com/andinaufal120/niscala-api/commit/717cf056b814e236a4e77bd25086c3cd0756b560))
+* limit password reset email delivery per account ([f27cedb](https://github.com/andinaufal120/niscala-api/commit/f27cedbedd367d68dd512829190175dfea59c51f))
+* withhold details from invalid invitation previews ([4aa66c9](https://github.com/andinaufal120/niscala-api/commit/4aa66c9400c2975d7f0f2260710d68173d92b020))
+
 ## [1.0.0](https://github.com/andinaufal120/niscala-api/compare/v0.7.0...v1.0.0) (2026-12-10)
 
 
