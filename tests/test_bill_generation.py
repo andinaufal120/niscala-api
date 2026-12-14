@@ -1,7 +1,9 @@
 """Creating the missing rent bills of active leases."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from itertools import count
+from threading import Barrier
 
 import pytest
 from bill_generation_support import (
@@ -15,7 +17,8 @@ from bill_generation_support import (
     stored_bills,
     utc,
 )
-from notification_support import of_type, stored_rows
+from fastapi.testclient import TestClient
+from notification_support import edit_session, of_type, stored_rows
 from rent_bill_support import (
     CHANGE_FIELDS,
     DETAIL_FIELDS,
@@ -25,7 +28,7 @@ from rent_bill_support import (
     parse_time,
     stored_changes,
 )
-from sqlalchemy import text
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 
 TODAY = date(2026, 3, 15)
@@ -903,30 +906,421 @@ def test_a_run_without_leases_creates_nothing(database, today_is, site):
     assert stored_bills(database) == []
 
 
-def test_a_lease_saved_today_gets_its_first_bill_at_the_next_run(
-    client, database, today_is, site, make_room
-):
-    room = make_room(site.prop, number="N9")
-    body = {
+@pytest.fixture
+def add_editable_lease(add_lease):
+    def add(**options):
+        return add_lease(
+            contacts=[
+                ("Siti", "Saudara", "081234567891"),
+                ("Dewi", "Teman", "081234567892"),
+            ],
+            **options,
+        )
+
+    return add
+
+
+def lease_terms(start, *, end=None, rent=1200000, grace=4) -> dict:
+    return {
+        "startDate": start.isoformat() if start is not None else None,
+        "endDate": end.isoformat() if end is not None else None,
+        "billingCycle": "monthly",
+        "rent": rent,
+        "gracePeriodDays": grace,
+    }
+
+
+def new_tenant_body(room, terms) -> dict:
+    return {
         "name": "Budi Santoso",
         "phone": "081234567890",
         "roomId": str(room.id),
-        "lease": {
-            "startDate": TODAY.isoformat(),
-            "billingCycle": "monthly",
-            "rent": 1200000,
-            "gracePeriodDays": 0,
-        },
+        "lease": terms,
     }
-    response = client.post(
-        f"/properties/{site.prop.id}/tenants", json=body, headers=site.owner_in.headers
+
+
+def create_tenant(client, site, terms):
+    return client.post(
+        f"/properties/{site.prop.id}/tenants",
+        json=new_tenant_body(site.room, terms),
+        headers=site.owner_in.headers,
     )
+
+
+def editable_tenant(client, site, tenant) -> dict:
+    response = client.get(f"/tenants/{tenant.id}", headers=site.owner_in.headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def update_tenant(client, site, snapshot, terms):
+    body = {
+        field: snapshot[field]
+        for field in ("name", "phone", "occupation", "emergencyContacts")
+    }
+    return client.put(
+        f"/tenants/{snapshot['id']}",
+        headers={**site.owner_in.headers, "If-Match": f'"{snapshot["version"]}"'},
+        json={**body, "lease": terms},
+    )
+
+
+def bill_issued_rows(database):
+    return [row for row in stored_rows(database) if row["type"] == "billIssued"]
+
+
+@pytest.mark.parametrize(
+    ("lease_start", "lease_end", "period_start", "period_end"),
+    [
+        pytest.param(TODAY, None, TODAY, date(2026, 4, 14), id="same-day"),
+        pytest.param(
+            date(2026, 1, 10),
+            None,
+            date(2026, 3, 10),
+            date(2026, 4, 9),
+            id="earlier-periods-stay-unbilled",
+        ),
+        pytest.param(
+            date(2026, 1, 10),
+            date(2026, 3, 12),
+            date(2026, 3, 10),
+            date(2026, 4, 9),
+            id="last-eligible-period-is-not-prorated",
+        ),
+    ],
+)
+def test_saving_an_eligible_lease_issues_only_the_current_bill(
+    client, database, today_is, site, lease_start, lease_end, period_start, period_end
+):
+    response = create_tenant(client, site, lease_terms(lease_start, end=lease_end))
+
+    assert response.status_code == 201, response.text
+    assert response.json()["accountStatus"] == "notActivated"
+    (bill,) = stored_bills(database)
+    assert bill.period_start == period_start
+    assert bill.period_end == period_end
+    assert bill.due_date == period_start + timedelta(days=4)
+    assert bill.amount == 1200000
+    assert bill.payment_status == "unpaid"
+    (change,) = stored_changes(database, bill)
+    assert change.status == "unpaid"
+    assert change.actor_id is None
+    assert not change.manual
+    (notice,) = bill_issued_rows(database)
+    assert notice["property_id"] == site.prop.id
+
+    payment = client.get(f"{RENT_BILLS}/{bill.id}", headers=site.owner_in.headers)
+    assert payment.status_code == 200, payment.text
+    assert payment.json()["payment"]["status"] == "unpaid"
+    assert payment.json()["isCurrent"] is True
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        pytest.param(None, None, id="undated"),
+        pytest.param(date(2026, 3, 16), None, id="future"),
+        pytest.param(
+            date(2026, 1, 10), date(2026, 3, 9), id="no-eligible-current-period"
+        ),
+    ],
+)
+def test_saving_an_ineligible_lease_issues_no_bill(
+    client, database, today_is, site, start, end
+):
+    response = create_tenant(client, site, lease_terms(start, end=end))
+
     assert response.status_code == 201, response.text
     assert stored_bills(database) == []
+    assert bill_issued_rows(database) == []
+
+
+def test_a_future_start_is_first_billed_by_the_daily_run(
+    client, database, today_is, site
+):
+    start = TODAY + timedelta(days=1)
+    response = create_tenant(client, site, lease_terms(start))
+    assert response.status_code == 201, response.text
+    assert stored_bills(database) == []
+
+    today_is(start)
+
     assert generate(database) == 1
     (bill,) = stored_bills(database)
+    assert bill.period_start == start
+    assert len(bill_issued_rows(database)) == 1
+
+
+@pytest.mark.parametrize(
+    "old_start",
+    [
+        pytest.param(None, id="previously-undated"),
+        pytest.param(date(2026, 3, 16), id="previously-future"),
+        pytest.param(date(2026, 3, 10), id="dated-before-first-run"),
+    ],
+)
+def test_editing_an_unbilled_lease_issues_the_first_bill_from_saved_terms(
+    client, database, today_is, site, add_editable_lease, sign_in, old_start
+):
+    tenant = add_editable_lease(start_date=old_start)
+    snapshot = editable_tenant(client, site, tenant)
+    terms = lease_terms(date(2026, 3, 10), rent=1470000, grace=7)
+
+    response = update_tenant(client, site, snapshot, terms)
+
+    assert response.status_code == 200, response.text
+    bill = only_bill(database, tenant.lease)
+    assert bill.period_start == date(2026, 3, 10)
+    assert bill.period_end == date(2026, 4, 9)
+    assert bill.due_date == date(2026, 3, 17)
+    assert bill.amount == 1470000
+    (notice,) = bill_issued_rows(database)
+    assert notice["recipient_id"] == tenant.user.id
+    tenant_bills = client.get(RENT_BILLS, headers=sign_in(tenant.user).headers)
+    assert tenant_bills.status_code == 200, tenant_bills.text
+    (visible_bill,) = tenant_bills.json()["items"]
+    assert visible_bill["id"] == str(bill.id)
+
+
+def test_retry_and_daily_run_do_not_duplicate_the_new_lease_bill(
+    client, database, today_is, site
+):
+    terms = lease_terms(TODAY)
+    created = create_tenant(client, site, terms)
+    retry = create_tenant(client, site, terms)
+
+    assert created.status_code == 201, created.text
+    assert retry.status_code == 409, retry.text
+    assert retry.json()["code"] == "ROOM_NOT_VACANT"
+    assert generate(database) == 0
+    (bill,) = stored_bills(database)
+    assert len(stored_changes(database, bill)) == 1
+    assert len(bill_issued_rows(database)) == 1
+
+    today_is(date(2026, 4, 15))
+
+    assert generate(database) == 1
+    assert [item.period_start for item in stored_bills(database)] == [
+        TODAY,
+        date(2026, 4, 15),
+    ]
+
+
+def test_edit_after_an_older_bill_preserves_it_and_issues_nothing_on_save(
+    client, database, site, today_is, add_editable_lease, make_rent_bill
+):
+    tenant = add_editable_lease(start_date=date(2026, 1, 10))
+    earlier = make_rent_bill(
+        tenant.lease,
+        period_start=date(2026, 2, 10),
+        period_end=date(2026, 3, 9),
+        due_date=date(2026, 2, 14),
+        amount=1100000,
+        status="paid",
+        method="cash",
+        paid_on=date(2026, 2, 13),
+    )
+    changes = [row.id for row in stored_changes(database, earlier)]
+    snapshot = editable_tenant(client, site, tenant)
+
+    response = update_tenant(
+        client, site, snapshot, lease_terms(date(2026, 3, 14), rent=1470000)
+    )
+
+    assert response.status_code == 200, response.text
+    bill = only_bill(database, tenant.lease)
+    assert bill.id == earlier.id
+    assert bill.period_start == date(2026, 2, 10)
+    assert bill.period_end == date(2026, 3, 9)
+    assert bill.due_date == date(2026, 2, 14)
+    assert bill.amount == 1100000
+    assert bill.payment_status == "paid"
+    assert bill.payment_method == "cash"
+    assert bill.paid_on == date(2026, 2, 13)
+    assert [row.id for row in stored_changes(database, bill)] == changes
+    assert bill_issued_rows(database) == []
+    assert generate(database) == 1
+
+
+def test_a_stale_edit_on_an_unbilled_lease_cannot_issue_a_bill(
+    client, database, today_is, site, add_editable_lease
+):
+    tenant = add_editable_lease(start_date=None)
+    stale = editable_tenant(client, site, tenant)
+    first = update_tenant(client, site, stale, lease_terms(None, rent=1300000))
+    assert first.status_code == 200, first.text
+
+    rejected = update_tenant(client, site, stale, lease_terms(TODAY))
+
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["code"] == "RESOURCE_VERSION_CONFLICT"
+    assert editable_tenant(client, site, tenant)["lease"]["startDate"] is None
+    assert stored_bills(database, tenant.lease) == []
+    assert bill_issued_rows(database) == []
+
+
+def test_invitation_failure_still_saves_the_eligible_lease_and_bill(
+    client, database, today_is, site, monkeypatch
+):
+    def fail(*args, **kwargs):
+        raise RuntimeError("invitation failed")
+
+    monkeypatch.setattr("app.services.invitations.create_invitation", fail)
+
+    response = create_tenant(client, site, lease_terms(TODAY))
+
+    assert response.status_code == 201, response.text
+    assert response.json()["invitation"] is None
+    (bill,) = stored_bills(database)
     assert bill.period_start == TODAY
-    assert bill.amount == 1200000
+    assert len(bill_issued_rows(database)) == 1
+
+
+@pytest.mark.parametrize("is_edit", [False, True], ids=["create", "edit"])
+def test_a_failed_notification_lookup_keeps_the_saved_lease_and_bill(
+    app, client, database, today_is, site, add_editable_lease, sign_in, pushes, is_edit
+):
+    if is_edit:
+        tenant = add_editable_lease(start_date=None)
+        snapshot = editable_tenant(client, site, tenant)
+        signed_in = sign_in(tenant.user)
+        edit_session(database, signed_in.session_id, push_token="tenant-device")
+
+    lookup_attempts = []
+
+    def fail_lookup(conn, cursor, statement, parameters, context, executemany):
+        if "rent_bills.id in (" in statement.lower():
+            lookup_attempts.append(statement)
+            return "SELECT 1 / 0", ()
+        return statement, parameters
+
+    terms = lease_terms(TODAY)
+    tolerant = TestClient(app, raise_server_exceptions=False)
+    event.listen(database, "before_cursor_execute", fail_lookup, retval=True)
+    try:
+        if is_edit:
+            response = update_tenant(tolerant, site, snapshot, terms)
+        else:
+            response = create_tenant(tolerant, site, terms)
+    finally:
+        event.remove(database, "before_cursor_execute", fail_lookup)
+
+    assert len(lookup_attempts) == 1
+    assert response.status_code == (200 if is_edit else 201), response.text
+    assert response.json()["lease"]["startDate"] == TODAY.isoformat()
+    (bill,) = stored_bills(database)
+    assert bill.period_start == TODAY
+    assert bill.payment_status == "unpaid"
+    (change,) = stored_changes(database, bill)
+    assert change.status == "unpaid"
+    assert change.actor_id is None
+    assert not change.manual
+    assert bill_issued_rows(database) == []
+    assert pushes.attempts == []
+
+
+def test_the_daily_run_and_a_lease_edit_can_overlap_without_duplicates(
+    client, database, site, today_is, add_editable_lease
+):
+    tenant = add_editable_lease(start_date=date(2026, 3, 10))
+    snapshot = editable_tenant(client, site, tenant)
+    start = Barrier(2, timeout=10)
+
+    def save():
+        start.wait()
+        return update_tenant(client, site, snapshot, lease_terms(date(2026, 3, 10)))
+
+    def run_daily():
+        start.wait()
+        return generate(database)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        edit = pool.submit(save)
+        daily = pool.submit(run_daily)
+        saved = edit.result(timeout=20)
+        daily.result(timeout=20)
+
+    assert saved.status_code == 200, saved.text
+    bill = only_bill(database, tenant.lease)
+    assert bill.period_start == date(2026, 3, 10)
+    assert len(stored_changes(database, bill)) == 1
+    assert len(bill_issued_rows(database)) == 1
+
+
+def test_the_jakarta_day_boundary_controls_first_bill_on_save(
+    client, database, site, add_editable_lease, monkeypatch
+):
+    start = date(2026, 3, 16)
+    tenant = add_editable_lease(start_date=None)
+
+    freeze_instant(monkeypatch, utc(2026, 3, 15, 16, 59))
+    snapshot = editable_tenant(client, site, tenant)
+    response = update_tenant(client, site, snapshot, lease_terms(start))
+    assert response.status_code == 200, response.text
+    assert stored_bills(database, tenant.lease) == []
+
+    freeze_instant(monkeypatch, utc(2026, 3, 15, 17))
+    snapshot = editable_tenant(client, site, tenant)
+    response = update_tenant(client, site, snapshot, lease_terms(start))
+    assert response.status_code == 200, response.text
+    bill = only_bill(database, tenant.lease)
+    assert bill.period_start == start
+    assert len(stored_changes(database, bill)) == 1
+    assert len(bill_issued_rows(database)) == 1
+    assert generate(database) == 0
+
+
+@pytest.mark.parametrize("is_edit", [False, True], ids=["create", "edit"])
+def test_a_failed_commit_leaves_no_lease_change_bill_history_or_notification(
+    app,
+    client,
+    database,
+    site,
+    today_is,
+    add_editable_lease,
+    sign_in,
+    pushes,
+    monkeypatch,
+    is_edit,
+):
+    from app.models import RentBill
+
+    terms = lease_terms(TODAY)
+    tolerant = TestClient(app, raise_server_exceptions=False)
+    if is_edit:
+        tenant = add_editable_lease(start_date=None)
+        snapshot = editable_tenant(client, site, tenant)
+        signed_in = sign_in(tenant.user)
+        edit_session(database, signed_in.session_id, push_token="tenant-device")
+        pushes.attempts.clear()
+
+    staged_bills = []
+
+    def fail_commit(session):
+        staged_bills.extend(session.scalars(select(RentBill)).all())
+        raise RuntimeError("commit failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Session, "commit", fail_commit)
+        if is_edit:
+            response = update_tenant(tolerant, site, snapshot, terms)
+        else:
+            response = create_tenant(tolerant, site, terms)
+
+    assert response.status_code == 500, response.text
+    assert len(staged_bills) == 1
+    assert stored_bills(database) == []
+    assert stored_changes(database) == []
+    assert bill_issued_rows(database) == []
+    assert pushes.attempts == []
+    if is_edit:
+        assert editable_tenant(client, site, tenant)["lease"]["startDate"] is None
+    else:
+        tenants = client.get(
+            f"/properties/{site.prop.id}/tenants", headers=site.owner_in.headers
+        )
+        assert tenants.status_code == 200, tenants.text
+        assert tenants.json()["items"] == []
 
 
 # Repeat runs

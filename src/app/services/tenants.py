@@ -245,7 +245,12 @@ def get_current_leases(db: Session, user: UserAccount) -> CurrentLeaseList:
 
 
 def create_tenant(
-    db: Session, user: UserAccount, property_id: UUID, data: NewTenantInput
+    db: Session,
+    user: UserAccount,
+    property_id: UUID,
+    data: NewTenantInput,
+    *,
+    issue_bill: bool = True,
 ) -> Tenant:
     """Add a tenant to a vacant room of a property and invite them.
 
@@ -329,6 +334,10 @@ def create_tenant(
             invitations.create_invitation(db, tenant.id)
     except Exception:
         logger.exception("Could not create the invitation of tenant %s", tenant.id)
+    from app.services import rent_bills
+
+    if issue_bill:
+        rent_bills.issue_first_bill(db, stored_lease)
     return _detail(db, (tenant, account, stored_lease, room))
 
 
@@ -449,6 +458,9 @@ def update_tenant(
         for position, c in enumerate(contacts)
     )
     db.flush()
+    from app.services import rent_bills
+
+    rent_bills.issue_first_bill(db, stored_lease)
     return _detail(db, found)
 
 
