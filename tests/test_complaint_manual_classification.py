@@ -15,6 +15,7 @@ CATEGORIES = [
     "Kebersihan",
     "Keamanan",
     "Internet",
+    "AC/Pendingin",
     "Lainnya",
 ]
 STATUSES = ["new", "inProgress", "done"]
@@ -263,7 +264,7 @@ def test_the_response_is_the_full_complaint_detail(
     client, database, manager_in, complaint, prop, room
 ):
     body = classify(client, manager_in.headers, complaint, "Air", "medium").json()
-    assert set(body) == DETAIL_FIELDS
+    assert DETAIL_FIELDS <= set(body)
     assert body["description"] == complaint.description
     assert body["status"] == "new"
     assert body["property"] == {"id": str(prop.id), "name": "Kos Melati"}

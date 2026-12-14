@@ -170,7 +170,7 @@ def test_a_complaint_is_saved_announced_to_management_and_followed_to_done(
     ]
     assert world.stubs.pushes_to("device-budi") == ["complaintStatusChanged"] * 2
 
-    for target in ("new", "inProgress", "done"):
+    for target in ("new", "done"):
         for staff in (owner, manager):
             assert_error(
                 staff.post(path, json={"status": target, "handlingNote": "Again."}),

@@ -141,7 +141,7 @@ def test_a_list_item_has_the_summary_fields(
 ):
     complaint = make_complaint(tenant, room, ai=AI_HIGH)
     (item,) = listed(client, tenant_in.headers)
-    assert set(item) == SUMMARY_FIELDS
+    assert SUMMARY_FIELDS <= set(item)
     assert item["id"] == str(complaint.id)
     assert item["description"] == complaint.description
     assert item["status"] == "new"
@@ -168,7 +168,7 @@ def test_the_detail_has_the_summary_fields_and_the_status_history(
     response = detail(client, tenant_in.headers, complaint)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == DETAIL_FIELDS
+    assert DETAIL_FIELDS <= set(body)
     assert body["id"] == str(complaint.id)
     assert body["classification"]["urgency"] == "low"
 

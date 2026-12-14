@@ -87,6 +87,7 @@ ERROR_STATUS: dict[str, int] = {
     "CANNOT_MODIFY_OWN_ACCOUNT": 409,
     "COMPLAINT_NOT_NEW": 409,
     "COMPLAINT_STATUS_NOT_NEXT": 409,
+    "COMPLAINT_WITHDRAWN": 409,
     "EMAIL_ALREADY_REGISTERED": 409,
     "EMAIL_ALREADY_VERIFIED": 409,
     "EMAIL_CHANGE_EXPIRED": 409,
@@ -220,12 +221,16 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
         *INVALID,
     ),
     ("GET", "/complaint-categories"): SESSION,
-    ("GET", "/complaints"): STAFF,
+    ("GET", "/complaints"): STAFF + INVALID,
     ("POST", "/complaints"): STAFF
     + ("NO_ACTIVE_LEASE", "COMPLAINT_NOT_FOUND", "ROOM_NOT_FOUND", *INVALID),
     ("GET", "/complaints/{complaintId}"): COMPLAINT_SCOPED + INVALID,
+    ("PATCH", "/complaints/{complaintId}"): COMPLAINT_SCOPED
+    + ("COMPLAINT_NOT_NEW", *INVALID),
+    ("POST", "/complaints/{complaintId}/withdrawals"): COMPLAINT_SCOPED
+    + ("COMPLAINT_NOT_NEW", *INVALID),
     ("PUT", "/complaints/{complaintId}/classification"): COMPLAINT_SCOPED
-    + ("COMPLAINT_CATEGORY_INVALID", *INVALID),
+    + ("COMPLAINT_CATEGORY_INVALID", "COMPLAINT_WITHDRAWN", *INVALID),
     ("GET", "/complaints/{complaintId}/photo"): COMPLAINT_SCOPED
     + ("PHOTO_NOT_FOUND", *INVALID, "INTERNAL_ERROR"),
     ("PUT", "/complaints/{complaintId}/photo"): COMPLAINT_SCOPED
