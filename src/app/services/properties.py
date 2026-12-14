@@ -9,6 +9,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.access import accessible_properties, bump_version, get_accessible_property
+from app.address_search import AddressSearch, verify_property_address
 from app.errors import ApiError
 from app.models import Lease, ManagerAssignment, Property, Room, UserAccount
 from app.schemas.properties import (
@@ -88,6 +89,8 @@ def _detail(
         version=row.version,
         name=row.name,
         address=row.address,
+        address_verified=row.address_verified_at is not None,
+        address_place_id=row.address_place_id,
         bank_account=_bank_account(row),
         room_count=room_count,
         occupied_room_count=occupied,
@@ -120,7 +123,20 @@ def _ensure_name_free(
         raise ApiError(409, "PROPERTY_NAME_TAKEN", field="name")
 
 
-def _set_fields(row: Property, data: PropertyInput) -> None:
+def _set_fields(
+    row: Property, data: PropertyInput, address_search: AddressSearch | None
+) -> None:
+    place_id = data.address_place_id
+    if place_id is not None:
+        verify_property_address(address_search, place_id, data.address)
+        row.address_provider = "geoapify"
+        row.address_place_id = place_id
+        row.address_verified_at = datetime.now(UTC)
+    elif row.address != data.address:
+        row.address_provider = None
+        row.address_place_id = None
+        row.address_verified_at = None
+
     row.name = data.name
     row.address = data.address
     bank = data.bank_account
@@ -130,7 +146,11 @@ def _set_fields(row: Property, data: PropertyInput) -> None:
 
 
 def create_property(
-    db: Session, owner: UserAccount, data: PropertyInput
+    db: Session,
+    owner: UserAccount,
+    data: PropertyInput,
+    *,
+    address_search: AddressSearch | None = None,
 ) -> PropertyDetail:
     """Add a property to the owner's account.
 
@@ -148,7 +168,7 @@ def create_property(
     if limit is not None and (held or 0) >= limit:
         raise ApiError(403, "PROPERTY_LIMIT_REACHED")
     row = Property(owner_id=owner.id)
-    _set_fields(row, data)
+    _set_fields(row, data, address_search)
     db.add(row)
     db.flush()
     return _detail(row, [], 0, 0)
@@ -166,6 +186,7 @@ def list_properties(db: Session, user: UserAccount) -> list[PropertySummary]:
             version=row.version,
             name=row.name,
             address=row.address,
+            address_verified=row.address_verified_at is not None,
             room_count=room_counts.get(row.id, 0),
             occupied_room_count=occupied_counts.get(row.id, 0),
             managers=managers[row.id],
@@ -187,6 +208,8 @@ def update_property(
     data: PropertyInput,
     reauthenticated: bool,
     expected_version: int | None = None,
+    *,
+    address_search: AddressSearch | None = None,
 ) -> PropertyDetail:
     """Replace a property's name, address and bank account, raising its version.
 
@@ -203,7 +226,7 @@ def update_property(
     if data.bank_account != _bank_account(row) and not reauthenticated:
         raise ApiError(403, "REAUTHENTICATION_REQUIRED")
     _ensure_name_free(db, owner.id, data.name, excluding=row.id)
-    _set_fields(row, data)
+    _set_fields(row, data, address_search)
     db.flush()
     return _present(db, row)
 

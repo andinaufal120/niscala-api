@@ -282,6 +282,7 @@ Every code the API returns, by HTTP status and then by code. A released code MUS
 | `PASSWORD_UNCHANGED` | 422 | `newPassword` | The new password equals the current one. |
 | `PHOTO_TOO_LARGE` | 422 | `file` | The photo is larger than 5 MB. |
 | `PHOTO_TYPE_INVALID` | 422 | `file` | The photo is not a JPG or PNG image. |
+| `PROPERTY_ADDRESS_MATCH_INVALID` | 422 | `addressPlaceId` | The selected place is unavailable, is outside Indonesia, is too broad, or does not match the address text. |
 | `PURCHASE_PRODUCT_MISMATCH` | 422 | `purchaseToken` | The purchased product or base plan differs from the order. |
 | `PURCHASE_TOKEN_INVALID` | 422 | `purchaseToken` | Google does not know the purchase token, or it was bought for another account. |
 | `REASON_REQUIRED` | 422 | `reason` | A reason is required and was empty. |
@@ -300,6 +301,7 @@ Every code the API returns, by HTTP status and then by code. A released code MUS
 | `INTERNAL_ERROR` | 500 | - | An unexpected failure, or a stored receipt or photo that cannot be read. |
 | `JOBS_FAILED` | 500 | - | Internal endpoints only: at least one daily job failed. |
 | `GOOGLE_PLAY_UNREACHABLE` | 503 | - | Google Play could not be reached, or acknowledging the purchase failed; nothing was saved. |
+| `PROPERTY_ADDRESS_SEARCH_UNAVAILABLE` | 503 | - | Property address search or validation is unavailable. A manual address can still be saved. |
 
 **In the OpenAPI document** every operation declares the error statuses it can return, each with the error object of rule 2 as its body (including `422`, which is `VALIDATION_FAILED` and the field errors of its use case, not the framework's default validation body), and an `x-error-codes` extension that lists the codes it can answer, sorted by status and then by code. The authentication, role and request-validation errors an operation can answer are included. Errors that reach no endpoint, such as an unknown path, take their HTTP status phrase as code (`NOT_FOUND`, `METHOD_NOT_ALLOWED`) and are not declared per operation. `NOT_FOUND`, `UNAUTHORIZED` and `JOBS_FAILED` also serve the internal endpoints, which are not in the OpenAPI document.
 
@@ -484,9 +486,11 @@ The original amount and due date remain on the bill. An approved bill also repor
 **UC-10 Add property** (FR-12, FR-21) · Owner only. Name and address required. The name MUST be unique within the Owner's account, ignoring case and surrounding spaces; a duplicate gets `PROPERTY_NAME_TAKEN` on the field `name`. The name of a deleted property can be used again. Optional bank account for rent transfers: bank name, account number, account holder name. If any bank-account field is given, all three are required.
 The Owner's plan limits the number of properties (Gratis 1, Basic 3, Pro unlimited). Adding a property when the Owner already has that many (view-only ones included, deleted ones excluded) is rejected with `PROPERTY_LIMIT_REACHED` (403).
 
-**UC-11 View properties** (FR-12, FR-21) · Accessible properties, each with name, address, room count, occupied room count and assigned managers. Detail adds the vacant room count and the bank account, if set.
+An Owner can search by address text and select an address-level match in Indonesia. Search is optional and returns the candidate's `placeId` and display address. Saving a selection sends the displayed address and its `addressPlaceId`. The backend revalidates the selected place, country, address level and exact display address on save. A stale, unsupported or mismatched selection answers `PROPERTY_ADDRESS_MATCH_INVALID` (422, field `addressPlaceId`). Provider errors or missing provider configuration answer `PROPERTY_ADDRESS_SEARCH_UNAVAILABLE` (503), while a successful search with no matches returns an empty list. A manual address is saved without provider verification when no selection is sent. The search never blocks an ordinary manual save.
 
-**UC-12 Edit property** (FR-12) · Owner only. Edits name, address and bank account. Rejected with `PROPERTY_READ_ONLY` while the property is view-only (§6 rule 10). Changing the bank account (adding, replacing or removing it) needs a recent re-authentication of the session (§7); otherwise the request is rejected with `REAUTHENTICATION_REQUIRED` and nothing is saved. Editing the name or address does not, and neither does sending the bank account unchanged. Checks run in this order: role, access, view-only, version (§6 rule 3), re-authentication, name already taken (the property's own name never counts).
+**UC-11 View properties** (FR-12, FR-21) · Accessible properties, each with name, address, `addressVerified`, room count, occupied room count and assigned managers. Detail adds the vacant room count, the nullable `addressPlaceId` and the bank account, if set. Existing addresses remain usable and start unverified.
+
+**UC-12 Edit property** (FR-12) · Owner only. Edits name, address and bank account. Rejected with `PROPERTY_READ_ONLY` while the property is view-only (§6 rule 10). Changing the bank account (adding, replacing or removing it) needs a recent re-authentication of the session (§7); otherwise the request is rejected with `REAUTHENTICATION_REQUIRED` and nothing is saved. Editing the name or address does not, and neither does sending the bank account unchanged. Checks run in this order: role, access, view-only, version (§6 rule 3), re-authentication, name already taken (the property's own name never counts). A newly selected match follows the same verification as adding a property (UC-10), after those checks. A changed manual address clears the verification. Sending the unchanged address without a selected place ID preserves any existing verification, including for old clients.
 
 **UC-13 Delete property** (FR-12) · Owner only. Rejected with `PROPERTY_HAS_ACTIVE_LEASE` (409) if any room of the property has an active lease, a view-only property included; nothing is deleted. On success the property's rooms and manager assignments are removed too. A view-only property can still be deleted, which frees a place under the plan limit.
 
@@ -683,6 +687,7 @@ Endpoints:
 | Method   | Path                                            | Purpose                                                   | Used by                                                   |
 |----------|-------------------------------------------------|-----------------------------------------------------------|-----------------------------------------------------------|
 | `GET`    | `/health`                                       | Confirms the API is up and its database connection works. | Walking skeleton (NKMA-6): the app displays the response. |
+| `GET`    | `/property-addresses/search`                    | Search Indonesian address-level matches by `q` (Owner only). | UC-10, UC-12                                         |
 | `POST`   | `/properties`                                   | Add property.                                             | UC-10                                                     |
 | `GET`    | `/properties`                                   | List accessible properties.                               | UC-11                                                     |
 | `GET`    | `/properties/{propertyId}`                      | Property detail.                                          | UC-11                                                     |
@@ -906,3 +911,4 @@ When work touches one of these items, stop and raise it in Plan mode. Items that
 | 13-12-2026 | Invitation previews now return details only for usable links; used and expired links return their typed 409 errors. | NKMA-33 |
 | 13-12-2026 | The management installment request queue includes tenant, room and property names from its authorized scope. | NKMA-131 |
 | 13-12-2026 | Added tenant complaint edits and withdrawals, management direct resolution and reopening, status actors, distinct tenant urgency, scoped filters and AC/Pendingin while retaining the older status contract. | NKMA-16 |
+| 13-12-2026 | UC-10, UC-11 and UC-12 add optional property address verification, a manual fallback and an additive API contract. | NKMA-7 |

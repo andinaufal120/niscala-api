@@ -146,6 +146,7 @@ ERROR_STATUS: dict[str, int] = {
     "PASSWORD_UNCHANGED": 422,
     "PHOTO_TOO_LARGE": 422,
     "PHOTO_TYPE_INVALID": 422,
+    "PROPERTY_ADDRESS_MATCH_INVALID": 422,
     "PURCHASE_PRODUCT_MISMATCH": 422,
     "PURCHASE_TOKEN_INVALID": 422,
     "REASON_REQUIRED": 422,
@@ -164,6 +165,7 @@ ERROR_STATUS: dict[str, int] = {
     "INTERNAL_ERROR": 500,
     "JOBS_FAILED": 500,
     "GOOGLE_PLAY_UNREACHABLE": 503,
+    "PROPERTY_ADDRESS_SEARCH_UNAVAILABLE": 503,
 }
 
 ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
@@ -376,9 +378,17 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/notifications/{notificationId}/read"): STAFF
     + ("NOTIFICATION_NOT_FOUND", *INVALID),
     ("GET", "/occupancy-dashboard"): STAFF,
+    ("GET", "/property-addresses/search"): STAFF
+    + ("PROPERTY_ADDRESS_SEARCH_UNAVAILABLE", *INVALID),
     ("GET", "/properties"): STAFF,
     ("POST", "/properties"): STAFF
-    + ("PROPERTY_LIMIT_REACHED", "PROPERTY_NAME_TAKEN", *INVALID),
+    + (
+        "PROPERTY_LIMIT_REACHED",
+        "PROPERTY_NAME_TAKEN",
+        "PROPERTY_ADDRESS_MATCH_INVALID",
+        "PROPERTY_ADDRESS_SEARCH_UNAVAILABLE",
+        *INVALID,
+    ),
     ("DELETE", "/properties/{propertyId}"): PROPERTY_SCOPED
     + ("PROPERTY_HAS_ACTIVE_LEASE", *INVALID),
     ("GET", "/properties/{propertyId}"): PROPERTY_SCOPED + INVALID,
@@ -389,6 +399,8 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
         "PROPERTY_NOT_FOUND",
         "RESOURCE_VERSION_CONFLICT",
         "PROPERTY_NAME_TAKEN",
+        "PROPERTY_ADDRESS_MATCH_INVALID",
+        "PROPERTY_ADDRESS_SEARCH_UNAVAILABLE",
         *INVALID,
     ),
     ("GET", "/properties/{propertyId}/facility-suggestions"): PROPERTY_SCOPED + INVALID,
