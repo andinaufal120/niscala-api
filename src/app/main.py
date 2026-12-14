@@ -5,6 +5,7 @@ from importlib.metadata import version
 
 from fastapi import Depends, FastAPI
 
+from app.config import PublicApiDocsSettings
 from app.errors import register_error_handlers
 from app.openapi import install_openapi
 from app.routers import (
@@ -42,6 +43,10 @@ app_logger.handlers = [_handler]  # replaced, not appended, so reloads keep one
 app = FastAPI(
     title="Niscala API",
     version=version("niscala-api"),
+    # FastAPI uses this URL for the public schema and both documentation UIs.
+    openapi_url=(
+        "/openapi.json" if PublicApiDocsSettings().public_api_docs_enabled else None
+    ),
     generate_unique_id_function=lambda route: route.name,
 )
 register_error_handlers(app)
