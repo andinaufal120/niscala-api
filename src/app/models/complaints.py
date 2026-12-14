@@ -4,12 +4,13 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, false, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
 from app.schemas.complaints import (
     ComplaintClassificationState,
+    ComplaintHistoryEvent,
     ComplaintStatus,
     ComplaintUrgency,
 )
@@ -42,6 +43,10 @@ class Complaint(Base):
             "manual_urgency IS NULL OR " + _in_list("manual_urgency", ComplaintUrgency),
             name="manual_urgency",
         ),
+        CheckConstraint(
+            "tenant_urgency IS NULL OR " + _in_list("tenant_urgency", ComplaintUrgency),
+            name="tenant_urgency",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -60,6 +65,11 @@ class Complaint(Base):
     )
     classified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tenant_urgency: Mapped[str | None]
+    text_revision: Mapped[int] = mapped_column(server_default=text("0"))
+    high_urgency_push_queued: Mapped[bool] = mapped_column(server_default=false())
 
 
 class ComplaintStatusChange(Base):
@@ -68,12 +78,18 @@ class ComplaintStatusChange(Base):
     __tablename__ = "complaint_status_changes"
     __table_args__ = (
         CheckConstraint(_in_list("status", ComplaintStatus), name="status"),
+        CheckConstraint(
+            "event IS NULL OR " + _in_list("event", ComplaintHistoryEvent),
+            name="event",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     complaint_id: Mapped[UUID] = mapped_column(ForeignKey("complaints.id"))
     status: Mapped[str]
     handling_note: Mapped[str | None]
+    actor_id: Mapped[UUID | None] = mapped_column(ForeignKey("user_accounts.id"))
+    event: Mapped[str | None]
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

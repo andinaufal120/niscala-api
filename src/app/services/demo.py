@@ -107,6 +107,7 @@ def seed_demo(db: Session) -> bool:
             ],
             lease=LeaseInput(start_date=start, end_date=end, rent=RENT),
         ),
+        issue_bill=False,
     )
 
     now = datetime.now(UTC)

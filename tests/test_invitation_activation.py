@@ -61,6 +61,14 @@ def activate_without(client, token: str, *keys: str):
 
 def preview_status(client, token: str) -> str:
     response = client.post(PREVIEW_URL, json={"token": token})
+    if response.status_code == 409:
+        body = response.json()
+        assert set(body) == {"code", "field", "message"}
+        assert body["field"] is None
+        assert body["code"] in {"INVITATION_USED", "INVITATION_EXPIRED"}
+        return {"INVITATION_USED": "used", "INVITATION_EXPIRED": "expired"}[
+            body["code"]
+        ]
     assert response.status_code == 200, response.text
     return response.json()["status"]
 
@@ -529,7 +537,7 @@ def test_required_contacts_are_stored_with_normalized_phones(
 ):
     contacts = [
         {"name": "A", "relationship": "Ibu", "phone": "0812-3456-789"},
-        {"name": "B", "relationship": "Ayah", "phone": "62 812 3456 789"},
+        {"name": "B", "relationship": "Ayah", "phone": "+62 812-3456 789"},
     ]
     activate(client, bare_tenant.token, emergencyContacts=contacts)
     rows = stored_contacts(database, bare_tenant.id)
@@ -567,7 +575,7 @@ def test_a_blank_contact_text_is_refused_and_nothing_is_saved(
 
 @pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize(
-    "phone", ["+628123456789", "12345", "abc", "081234567", "0712345678"]
+    "phone", ["+638123456789", "12345", "abc", "081234567", "0712345678"]
 )
 def test_an_invalid_contact_phone_is_refused_and_nothing_is_saved(
     client, database, bare_tenant, sent_emails, index, phone

@@ -232,7 +232,12 @@ def property_input_schema(openapi: OpenApiDoc) -> dict[str, Any]:
 def test_property_input_has_exactly_its_fields(
     property_input_schema: dict[str, Any],
 ) -> None:
-    assert _property_names(property_input_schema) == {"name", "address", "bankAccount"}
+    assert _property_names(property_input_schema) == {
+        "name",
+        "address",
+        "bankAccount",
+        "addressPlaceId",
+    }
 
 
 def test_property_input_requires_only_name_and_address(
@@ -298,6 +303,8 @@ def test_manager_ref_name_is_string(manager_ref_schema: dict[str, Any]) -> None:
 # Property
 
 PROPERTY_FIELDS = {
+    "addressVerified",
+    "addressPlaceId",
     "id",
     "name",
     "address",
@@ -364,6 +371,7 @@ def test_property_managers_is_array_of_manager_ref(
 # PropertySummary
 
 PROPERTY_SUMMARY_FIELDS = {
+    "addressVerified",
     "id",
     "name",
     "address",
@@ -405,7 +413,7 @@ def test_property_summary_requires_every_field(
     assert set(property_summary_schema["required"]) == PROPERTY_SUMMARY_FIELDS
 
 
-@pytest.mark.parametrize("field", ["bankAccount", "vacantRoomCount"])
+@pytest.mark.parametrize("field", ["bankAccount", "vacantRoomCount", "addressPlaceId"])
 def test_property_summary_leaves_out_detail_only_field(
     property_summary_schema: dict[str, Any], field: str
 ) -> None:

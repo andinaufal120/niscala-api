@@ -47,6 +47,7 @@ OPERATIONS = {
     ("POST", "/me/password-changes"): "200",
     ("POST", "/me/reauthentication/password"): "200",
     ("POST", "/me/reauthentication/google"): "200",
+    ("GET", "/property-addresses/search"): "200",
     ("GET", "/properties"): "200",
     ("POST", "/properties"): "201",
     ("GET", "/properties/{propertyId}"): "200",
@@ -77,6 +78,8 @@ OPERATIONS = {
     ("GET", "/complaints"): "200",
     ("POST", "/complaints"): "201",
     ("GET", "/complaints/{complaintId}"): "200",
+    ("PATCH", "/complaints/{complaintId}"): "200",
+    ("POST", "/complaints/{complaintId}/withdrawals"): "200",
     ("POST", "/complaints/{complaintId}/status-changes"): "201",
     ("PUT", "/complaints/{complaintId}/classification"): "200",
     ("PUT", "/complaints/{complaintId}/photo"): "200",
@@ -532,11 +535,15 @@ GOLDEN = {
     },
     ("DELETE", "/me/sessions/{sessionId}"): AUTHENTICATED_READ
     | {"SESSION_NOT_FOUND", "SESSION_IS_CURRENT", "VALIDATION_FAILED"},
+    ("GET", "/property-addresses/search"): AUTHENTICATED_READ
+    | {"FORBIDDEN", "VALIDATION_FAILED", "PROPERTY_ADDRESS_SEARCH_UNAVAILABLE"},
     ("POST", "/properties"): AUTHENTICATED_READ
     | {
         "FORBIDDEN",
         "PROPERTY_LIMIT_REACHED",
         "PROPERTY_NAME_TAKEN",
+        "PROPERTY_ADDRESS_MATCH_INVALID",
+        "PROPERTY_ADDRESS_SEARCH_UNAVAILABLE",
         "VALIDATION_FAILED",
     },
     ("PUT", "/properties/{propertyId}"): AUTHENTICATED_READ
@@ -547,6 +554,8 @@ GOLDEN = {
         "REAUTHENTICATION_REQUIRED",
         "PROPERTY_NOT_FOUND",
         "PROPERTY_NAME_TAKEN",
+        "PROPERTY_ADDRESS_MATCH_INVALID",
+        "PROPERTY_ADDRESS_SEARCH_UNAVAILABLE",
         "VALIDATION_FAILED",
     },
     ("PUT", "/rooms/{roomId}"): AUTHENTICATED_READ

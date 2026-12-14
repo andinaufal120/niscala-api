@@ -9,6 +9,7 @@ from password_reset_support import (
     assert_error_code,
     complete_reset,
     expire_token,
+    freeze_reset_time,
     preview_reset,
     request_reset,
     reset_rows,
@@ -170,8 +171,10 @@ def test_a_link_just_inside_the_window_still_previews(client, database, owner, t
 # Used and replaced
 
 
-def test_a_replaced_link_is_used(client, database, owner, mailbox):
+def test_a_replaced_link_is_used(client, database, owner, mailbox, monkeypatch):
     first = start_reset(client, mailbox, EMAIL)
+    (issued,) = reset_rows(database, owner.id)
+    freeze_reset_time(monkeypatch, issued.created_at + timedelta(seconds=60))
     second = start_reset(client, mailbox, EMAIL)
     assert_error_code(preview_reset(client, first), 409, "PASSWORD_RESET_USED")
     assert preview_reset(client, second).status_code == 200
@@ -189,10 +192,14 @@ def test_used_wins_over_expired_for_a_used_link(client, database, owner, token):
     assert_error_code(preview_reset(client, token), 409, "PASSWORD_RESET_USED")
 
 
-def test_used_wins_over_expired_for_a_replaced_link(client, database, owner, mailbox):
+def test_used_wins_over_expired_for_a_replaced_link(
+    client, database, owner, mailbox, monkeypatch
+):
     first = start_reset(client, mailbox, EMAIL)
+    (issued,) = reset_rows(database, owner.id)
+    freeze_reset_time(monkeypatch, issued.created_at + timedelta(seconds=60))
     request_reset(client, EMAIL)
-    expire_token(database, reset_rows(database, owner.id)[0].id)
+    expire_token(database, issued.id)
     assert_error_code(preview_reset(client, first), 409, "PASSWORD_RESET_USED")
 
 

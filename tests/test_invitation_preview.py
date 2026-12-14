@@ -176,12 +176,7 @@ def test_preview_of_an_expired_link_reports_expired_with_the_same_details(
     client, database, room, make_tenant
 ):
     stored = make_tenant(room, name="Budi Tenant", expired=True)
-    body = preview(client, stored.token).json()
-    assert body["status"] == "expired"
-    assert body["role"] == "tenant"
-    assert body["inviterName"] == "Rina Owner"
-    assert body["roomNumber"] == "A1"
-    assert body["name"] == "Budi Tenant"
+    assert_error(preview(client, stored.token), 409, "INVITATION_EXPIRED")
 
 
 def test_preview_of_a_link_about_to_expire_is_still_valid(client, database, tenant):
@@ -197,27 +192,24 @@ def test_preview_of_a_link_that_expired_a_moment_ago_is_expired(
     edit_invitation(
         database, tenant.token, expires_at=datetime.now(UTC) - timedelta(seconds=1)
     )
-    assert preview(client, tenant.token).json()["status"] == "expired"
+    assert_error(preview(client, tenant.token), 409, "INVITATION_EXPIRED")
 
 
 def test_preview_of_a_used_link_reports_used(client, database, tenant):
     edit_invitation(database, tenant.token, used_at=datetime.now(UTC))
-    body = preview(client, tenant.token).json()
-    assert body["status"] == "used"
-    assert body["name"] == "Budi Tenant"
-    assert body["roomNumber"] == "A1"
+    assert_error(preview(client, tenant.token), 409, "INVITATION_USED")
 
 
 def test_preview_of_an_invalidated_link_reports_used(client, database, tenant):
     edit_invitation(database, tenant.token, invalidated_at=datetime.now(UTC))
-    assert preview(client, tenant.token).json()["status"] == "used"
+    assert_error(preview(client, tenant.token), 409, "INVITATION_USED")
 
 
 def test_preview_of_a_link_of_an_activated_tenant_reports_used(
     client, database, room, make_tenant
 ):
     stored = make_tenant(room, activated=True)
-    assert preview(client, stored.token).json()["status"] == "used"
+    assert_error(preview(client, stored.token), 409, "INVITATION_USED")
 
 
 def test_used_wins_over_expired(client, database, tenant):
@@ -227,13 +219,13 @@ def test_used_wins_over_expired(client, database, tenant):
         used_at=datetime.now(UTC) - timedelta(days=8),
         expires_at=datetime.now(UTC) - timedelta(days=1),
     )
-    assert preview(client, tenant.token).json()["status"] == "used"
+    assert_error(preview(client, tenant.token), 409, "INVITATION_USED")
 
 
 def test_an_invalidated_expired_link_reports_used(client, database, room, make_tenant):
     stored = make_tenant(room, expired=True)
     edit_invitation(database, stored.token, invalidated_at=datetime.now(UTC))
-    assert preview(client, stored.token).json()["status"] == "used"
+    assert_error(preview(client, stored.token), 409, "INVITATION_USED")
 
 
 def test_a_regenerated_link_makes_the_old_one_used_and_the_new_one_valid(
@@ -244,7 +236,7 @@ def test_a_regenerated_link_makes_the_old_one_used_and_the_new_one_valid(
     with Session(database) as db:
         _, new_token = create_invitation(db, tenant.id)
         db.commit()
-    assert preview(client, tenant.token).json()["status"] == "used"
+    assert_error(preview(client, tenant.token), 409, "INVITATION_USED")
     new = preview(client, new_token)
     assert new.status_code == 200
     assert new.json()["status"] == "valid"

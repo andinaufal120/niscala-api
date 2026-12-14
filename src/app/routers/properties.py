@@ -10,29 +10,56 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 
 from app.access import IfMatch, has_recent_reauthentication, require_roles
+from app.address_search import (
+    AddressSearch,
+    get_address_search,
+    search_property_addresses,
+)
 from app.db import SessionDep
 from app.schemas.auth import UserRole
 from app.schemas.payments import PaymentOverview, PaymentPatternList
-from app.schemas.properties import Property, PropertyInput, PropertyList
+from app.schemas.properties import (
+    Property,
+    PropertyAddressSearch,
+    PropertyInput,
+    PropertyList,
+    TrimmedText,
+)
 from app.schemas.rooms import FacilitySuggestionList, Room, RoomInput, RoomList
 from app.schemas.tenants import NewTenantInput, Tenant, TenantList
 from app.security import CurrentUser
 from app.services import payment_patterns, properties, rent_bills, rooms, tenants
 
 router = APIRouter(prefix="/properties")
+address_router = APIRouter(prefix="/property-addresses", tags=["properties"])
 
 PropertyId = Annotated[UUID, Path(alias="propertyId")]
 Db = SessionDep
+AddressProvider = Annotated[AddressSearch | None, Depends(get_address_search)]
 OwnerOnly = Annotated[CurrentUser, Depends(require_roles(UserRole.OWNER))]
 OwnerOrManager = Annotated[
     CurrentUser, Depends(require_roles(UserRole.OWNER, UserRole.MANAGER))
 ]
 
 
+@address_router.get("/search")
+def search_addresses(
+    q: Annotated[TrimmedText, Query(max_length=300)],
+    owner: OwnerOnly,
+    address_search: AddressProvider,
+) -> PropertyAddressSearch:
+    """Search Indonesian property addresses as the Owner."""
+    return search_property_addresses(address_search, q)
+
+
 @router.post("", status_code=status.HTTP_201_CREATED, tags=["properties"])
-def create_property(body: PropertyInput, owner: OwnerOnly, db: Db) -> Property:
+def create_property(
+    body: PropertyInput, owner: OwnerOnly, db: Db, address_search: AddressProvider
+) -> Property:
     """Add a property to the Owner's account."""
-    return properties.create_property(db, owner.user, body)
+    return properties.create_property(
+        db, owner.user, body, address_search=address_search
+    )
 
 
 @router.get("", tags=["properties"])
@@ -54,6 +81,7 @@ def update_property(
     owner: OwnerOnly,
     db: Db,
     if_match: IfMatch,
+    address_search: AddressProvider,
 ) -> Property:
     """Replace a property's name, address and bank account."""
     return properties.update_property(
@@ -63,6 +91,7 @@ def update_property(
         body,
         reauthenticated=has_recent_reauthentication(owner.session),
         expected_version=if_match,
+        address_search=address_search,
     )
 
 

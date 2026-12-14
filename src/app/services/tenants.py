@@ -44,7 +44,7 @@ from app.services.rooms import natural_number_key
 logger = logging.getLogger(__name__)
 
 TIMEZONE = ZoneInfo("Asia/Jakarta")
-PHONE_PATTERN = re.compile(r"(?:08|628)[0-9]{8,11}")
+PHONE_PATTERN = re.compile(r"(?:08|628|\+628)[0-9]{8,11}")
 
 type Found = tuple[TenantRow, UserAccount, LeaseRow, RoomRow]
 
@@ -54,11 +54,15 @@ def _invalid(field: str) -> ApiError:
 
 
 def normalize_phone(value: str, field: str) -> str:
-    """Strip spaces and dashes and return the number as digits starting with 08."""
+    """Strip spaces and dashes and return digits starting with 08."""
     digits = re.sub(r"[\s-]", "", value)
     if not PHONE_PATTERN.fullmatch(digits):
         raise _invalid(field)
-    return "08" + digits.removeprefix("628").removeprefix("08")
+    if digits.startswith("+628"):
+        return "08" + digits[4:]
+    if digits.startswith("628"):
+        return "08" + digits[3:]
+    return digits
 
 
 def _text(value: str, field: str) -> str:
@@ -245,7 +249,12 @@ def get_current_leases(db: Session, user: UserAccount) -> CurrentLeaseList:
 
 
 def create_tenant(
-    db: Session, user: UserAccount, property_id: UUID, data: NewTenantInput
+    db: Session,
+    user: UserAccount,
+    property_id: UUID,
+    data: NewTenantInput,
+    *,
+    issue_bill: bool = True,
 ) -> Tenant:
     """Add a tenant to a vacant room of a property and invite them.
 
@@ -329,6 +338,10 @@ def create_tenant(
             invitations.create_invitation(db, tenant.id)
     except Exception:
         logger.exception("Could not create the invitation of tenant %s", tenant.id)
+    from app.services import rent_bills
+
+    if issue_bill:
+        rent_bills.issue_first_bill(db, stored_lease)
     return _detail(db, (tenant, account, stored_lease, room))
 
 
@@ -449,6 +462,9 @@ def update_tenant(
         for position, c in enumerate(contacts)
     )
     db.flush()
+    from app.services import rent_bills
+
+    rent_bills.issue_first_bill(db, stored_lease)
     return _detail(db, found)
 
 

@@ -28,10 +28,13 @@ from app.schemas.complaints import (
     ComplaintClassification,
     ComplaintClassificationInput,
     ComplaintClassificationState,
+    ComplaintEditInput,
+    ComplaintHistoryEvent,
     ComplaintList,
     ComplaintStatus,
     ComplaintStatusChange,
     ComplaintStatusChangeInput,
+    ComplaintStatusFilter,
     ComplaintSummary,
     ComplaintUrgency,
     PropertyRef,
@@ -56,10 +59,13 @@ URGENCY_RANK = {
     ComplaintUrgency.LOW: 2,
 }
 
-# A complaint only moves forward, one status at a time.
-NEXT_STATUS = {
-    ComplaintStatus.NEW: ComplaintStatus.IN_PROGRESS,
-    ComplaintStatus.IN_PROGRESS: ComplaintStatus.DONE,
+ORDINARY_TRANSITIONS = {
+    (ComplaintStatus.NEW, ComplaintStatus.IN_PROGRESS),
+    (ComplaintStatus.IN_PROGRESS, ComplaintStatus.DONE),
+}
+REASONED_TRANSITIONS = {
+    (ComplaintStatus.NEW, ComplaintStatus.DONE),
+    (ComplaintStatus.DONE, ComplaintStatus.IN_PROGRESS),
 }
 
 type Row = tuple[ComplaintRow, RoomRow, PropertyRow, UserAccount]
@@ -84,6 +90,31 @@ def _readable_by(user: UserAccount) -> Select[Row]:
         return _rows().where(TenantRow.user_id == user.id)
     properties = accessible_properties(user).subquery()
     return _rows().where(PropertyRow.id.in_(select(properties.c.id)))
+
+
+def _find_readable(
+    db: Session, user: UserAccount, complaint_id: UUID, *, lock: bool = False
+) -> Row:
+    query = _readable_by(user).where(ComplaintRow.id == complaint_id)
+    if lock:
+        query = query.with_for_update(of=ComplaintRow).execution_options(
+            populate_existing=True
+        )
+    row = db.execute(query).first()
+    if row is None:
+        raise ApiError(404, "COMPLAINT_NOT_FOUND")
+    return tuple(row)
+
+
+def _require_new(complaint: ComplaintRow) -> None:
+    if complaint.withdrawn_at is not None or complaint.status != ComplaintStatus.NEW:
+        raise ApiError(409, "COMPLAINT_NOT_NEW")
+
+
+def _classification_state(db: Session, owner_id: UUID) -> ComplaintClassificationState:
+    if has_active_subscription(db, owner_id):
+        return ComplaintClassificationState.CLASSIFYING
+    return ComplaintClassificationState.NOT_CLASSIFIED
 
 
 def _view(
@@ -135,6 +166,9 @@ def _view(
         room=RoomRef(id=room.id, number=room.number),
         tenant_name=tenant.name,
         created_at=complaint.created_at,
+        edited_at=complaint.edited_at,
+        withdrawn_at=complaint.withdrawn_at,
+        tenant_urgency=complaint.tenant_urgency,
         has_photo=db.get(PhotoRow, complaint.id) is not None,
         classification=classification,
         classification_state=state and ComplaintClassificationState(state),
@@ -157,6 +191,8 @@ def _detail(db: Session, row: Row, plans: dict[UUID, bool]) -> Complaint:
                 status=ComplaintStatus(change.status),
                 handling_note=change.handling_note,
                 changed_at=change.changed_at,
+                actor_id=change.actor_id,
+                event=change.event,
             )
             for change in changes
         ],
@@ -164,7 +200,11 @@ def _detail(db: Session, row: Row, plans: dict[UUID, bool]) -> Complaint:
 
 
 def create_complaint(
-    db: Session, tenant: UserAccount, description: str, room_id: UUID
+    db: Session,
+    tenant: UserAccount,
+    description: str,
+    room_id: UUID,
+    tenant_urgency: ComplaintUrgency | None = None,
 ) -> Complaint:
     """Save a new complaint in a room the tenant has an active lease on.
 
@@ -195,11 +235,7 @@ def create_complaint(
         .join(RoomRow, RoomRow.property_id == PropertyRow.id)
         .where(RoomRow.id == lease.room_id)
     ).one()
-    state = (
-        ComplaintClassificationState.CLASSIFYING
-        if has_active_subscription(db, owner_id)
-        else ComplaintClassificationState.NOT_CLASSIFIED
-    )
+    state = _classification_state(db, owner_id)
     now = datetime.now(UTC)
     row = ComplaintRow(
         tenant_id=lease.tenant_id,
@@ -207,34 +243,112 @@ def create_complaint(
         description=description,
         status=ComplaintStatus.NEW.value,
         classification_state=state.value,
+        tenant_urgency=tenant_urgency,
         created_at=now,
     )
     db.add(row)
     db.flush()
     db.add(
         StatusChangeRow(
-            complaint_id=row.id, status=ComplaintStatus.NEW.value, changed_at=now
+            complaint_id=row.id,
+            status=ComplaintStatus.NEW.value,
+            actor_id=tenant.id,
+            changed_at=now,
         )
     )
     db.flush()
     try:
-        notify_complaint_submitted(db, row)
+        with db.begin_nested():
+            notify_complaint_submitted(db, row)
     except Exception:
         logger.exception("Notifying about the complaint %s failed", row.id)
     return get_complaint(db, tenant, row.id)
 
 
-def list_complaints(db: Session, user: UserAccount) -> ComplaintList:
+def edit_complaint(
+    db: Session, tenant: UserAccount, complaint_id: UUID, data: ComplaintEditInput
+) -> tuple[Complaint, int | None]:
+    """Save a tenant correction and return any text revision to classify."""
+    row = _find_readable(db, tenant, complaint_id, lock=True)
+    complaint, _, prop, _ = row
+    _require_new(complaint)
+    description_changed = (
+        data.description is not None and data.description != complaint.description
+    )
+    urgency_changed = (
+        "tenant_urgency" in data.model_fields_set
+        and data.tenant_urgency != complaint.tenant_urgency
+    )
+    revision = None
+    if description_changed:
+        complaint.description = data.description
+        complaint.text_revision += 1
+        complaint.ai_category = None
+        complaint.ai_urgency = None
+        complaint.ai_suggested_action = None
+        state = _classification_state(db, prop.owner_id)
+        complaint.classification_state = state.value
+        if state == ComplaintClassificationState.CLASSIFYING:
+            revision = complaint.text_revision
+    if urgency_changed:
+        complaint.tenant_urgency = data.tenant_urgency
+    if description_changed or urgency_changed:
+        complaint.edited_at = datetime.now(UTC)
+        db.flush()
+    return _detail(db, row, {}), revision
+
+
+def withdraw_complaint(
+    db: Session, tenant: UserAccount, complaint_id: UUID
+) -> Complaint:
+    """Close a new complaint while retaining its existing facts and photo."""
+    row = _find_readable(db, tenant, complaint_id, lock=True)
+    complaint = row[0]
+    _require_new(complaint)
+    now = datetime.now(UTC)
+    complaint.withdrawn_at = now
+    complaint.status = ComplaintStatus.DONE.value
+    if complaint.classification_state == ComplaintClassificationState.CLASSIFYING:
+        complaint.classification_state = None
+    db.add(
+        StatusChangeRow(
+            complaint_id=complaint.id,
+            status=ComplaintStatus.DONE.value,
+            actor_id=tenant.id,
+            event=ComplaintHistoryEvent.WITHDRAWN.value,
+            changed_at=now,
+        )
+    )
+    db.flush()
+    return _detail(db, row, {})
+
+
+def list_complaints(
+    db: Session,
+    user: UserAccount,
+    property_id: UUID | None = None,
+    urgency: ComplaintUrgency | None = None,
+    status: ComplaintStatusFilter | None = None,
+) -> ComplaintList:
     """List the complaints the user may read.
 
     Tenants get theirs newest first. Owners and managers get them by visible
     urgency (high, medium, low, then the rest), newest first within a group.
     """
-    rows = db.execute(
-        _readable_by(user).order_by(ComplaintRow.created_at.desc(), ComplaintRow.id)
-    ).all()
+    query = _readable_by(user)
+    if property_id is not None:
+        query = query.where(PropertyRow.id == property_id)
+    if status == ComplaintStatusFilter.WITHDRAWN:
+        query = query.where(ComplaintRow.withdrawn_at.is_not(None))
+    elif status is not None:
+        query = query.where(
+            ComplaintRow.status == status.value, ComplaintRow.withdrawn_at.is_(None)
+        )
+    rows = db.execute(query.order_by(ComplaintRow.created_at.desc(), ComplaintRow.id))
     plans: dict[UUID, bool] = {}
     views = [_view(db, tuple(row), plans) for row in rows]
+    if urgency is not None:
+        views = [view for view in views if view[1] == urgency]
     if user.role != UserRole.TENANT:
         # The sort is stable, so the newest-first order holds within a group.
         views.sort(key=lambda view: URGENCY_RANK.get(view[1], len(URGENCY_RANK)))
@@ -246,10 +360,7 @@ def get_complaint(db: Session, user: UserAccount, complaint_id: UUID) -> Complai
 
     Raises 404 COMPLAINT_NOT_FOUND for an unknown or unreadable complaint.
     """
-    row = db.execute(_readable_by(user).where(ComplaintRow.id == complaint_id)).first()
-    if row is None:
-        raise ApiError(404, "COMPLAINT_NOT_FOUND")
-    return _detail(db, tuple(row), {})
+    return _detail(db, _find_readable(db, user, complaint_id), {})
 
 
 def notify_complaint_submitted(db: Session, complaint: ComplaintRow) -> None:
@@ -306,25 +417,22 @@ def notify_complaint_status_change(
 def change_complaint_status(
     db: Session, user: UserAccount, complaint_id: UUID, data: ComplaintStatusChangeInput
 ) -> Complaint:
-    """Move a complaint to its next status and record it in the history.
-
-    A blank handling note is stored as none. Flushes, never commits. The tenant
-    is notified after the change is flushed, before the commit; a failing
-    notification is logged and does not undo the change. Raises 404
-    COMPLAINT_NOT_FOUND for an unknown or unreadable complaint and 409
-    COMPLAINT_STATUS_NOT_NEXT when the status is not the next one.
-    """
-    row = db.execute(_readable_by(user).where(ComplaintRow.id == complaint_id)).first()
-    if row is None:
-        raise ApiError(404, "COMPLAINT_NOT_FOUND")
+    """Record a permitted transition and notify the submitting tenant."""
+    row = _find_readable(db, user, complaint_id, lock=True)
     complaint = row[0]
-    if NEXT_STATUS.get(ComplaintStatus(complaint.status)) != data.status:
+    transition = (ComplaintStatus(complaint.status), data.status)
+    note = (data.handling_note or "").strip() or None
+    allowed = transition in ORDINARY_TRANSITIONS or (
+        transition in REASONED_TRANSITIONS and note is not None
+    )
+    if complaint.withdrawn_at is not None or not allowed:
         raise ApiError(409, "COMPLAINT_STATUS_NOT_NEXT", field="status")
     complaint.status = data.status.value
     change = StatusChangeRow(
         complaint_id=complaint.id,
         status=data.status.value,
-        handling_note=(data.handling_note or "").strip() or None,
+        handling_note=note,
+        actor_id=user.id,
         changed_at=datetime.now(UTC),
     )
     db.add(change)
@@ -333,10 +441,11 @@ def change_complaint_status(
     db.expunge(complaint)
     db.expunge(change)
     try:
-        notify_complaint_status_change(db, complaint, change)
+        with db.begin_nested():
+            notify_complaint_status_change(db, complaint, change)
     except Exception:
         logger.exception("Notifying about the status change of %s failed", complaint.id)
-    return _detail(db, tuple(row), {})
+    return _detail(db, row, {})
 
 
 def classify_complaint_manually(
@@ -352,12 +461,12 @@ def classify_complaint_manually(
     COMPLAINT_NOT_FOUND for an unknown or unreadable complaint and 422
     COMPLAINT_CATEGORY_INVALID for a category outside the list.
     """
-    row = db.execute(_readable_by(user).where(ComplaintRow.id == complaint_id)).first()
-    if row is None:
-        raise ApiError(404, "COMPLAINT_NOT_FOUND")
+    row = _find_readable(db, user, complaint_id, lock=True)
+    complaint, _, prop, _ = row
+    if complaint.withdrawn_at is not None:
+        raise ApiError(409, "COMPLAINT_WITHDRAWN")
     if data.category not in COMPLAINT_CATEGORIES:
         raise ApiError(422, "COMPLAINT_CATEGORY_INVALID", field="category")
-    complaint, _, prop, _ = row
     if complaint.manual_category is not None:
         shown = (complaint.manual_category, complaint.manual_urgency)
     elif complaint.ai_category is not None and has_active_subscription(
@@ -401,11 +510,8 @@ def upload_complaint_photo(
     COMPLAINT_NOT_NEW), size (422 PHOTO_TOO_LARGE) and a PNG or JPEG signature
     (422 PHOTO_TYPE_INVALID).
     """
-    row = db.execute(_readable_by(user).where(ComplaintRow.id == complaint_id)).first()
-    if row is None:
-        raise ApiError(404, "COMPLAINT_NOT_FOUND")
-    if row[0].status != ComplaintStatus.NEW:
-        raise ApiError(409, "COMPLAINT_NOT_NEW")
+    row = _find_readable(db, user, complaint_id, lock=True)
+    _require_new(row[0])
     content_type = _photo_type(content)
     photo = db.get(PhotoRow, complaint_id)
     key = f"complaint-photos/{complaint_id}/{uuid4()}"
@@ -466,7 +572,11 @@ def _check(result: AiComplaintClassification) -> None:
 
 
 def classify_complaint(
-    complaint_id: UUID, description: str, classifier: ComplaintClassifier
+    complaint_id: UUID,
+    description: str,
+    classifier: ComplaintClassifier,
+    *,
+    revision: int = 0,
 ) -> None:
     """Classify a saved complaint with its own database session.
 
@@ -483,7 +593,14 @@ def classify_complaint(
         result = None
     try:
         with Session(get_engine()) as db:
-            row = db.get(ComplaintRow, complaint_id)
+            row = db.get(ComplaintRow, complaint_id, with_for_update=True)
+            if (
+                row is None
+                or row.withdrawn_at is not None
+                or row.text_revision != revision
+                or row.classification_state != ComplaintClassificationState.CLASSIFYING
+            ):
+                return
             if result is None:
                 row.classification_state = (
                     ComplaintClassificationState.AWAITING_CLASSIFICATION.value
@@ -493,13 +610,20 @@ def classify_complaint(
                 row.ai_category = result.category
                 row.ai_urgency = ComplaintUrgency(result.urgency).value
                 row.ai_suggested_action = result.suggested_action
+                if (
+                    row.ai_urgency == ComplaintUrgency.HIGH
+                    and row.manual_urgency in (None, ComplaintUrgency.HIGH)
+                    and not row.high_urgency_push_queued
+                ):
+                    row.high_urgency_push_queued = True
+                    db.flush()
+                    try:
+                        with db.begin_nested():
+                            notifications.push_high_urgency_complaint(db, complaint_id)
+                    except Exception:
+                        logger.exception(
+                            "Queuing high urgency push for %s failed", complaint_id
+                        )
             db.commit()
-            if (
-                result is not None
-                and ComplaintUrgency(result.urgency) == ComplaintUrgency.HIGH
-            ):
-                # The pushes are queued here and sent by the commit after it.
-                notifications.push_high_urgency_complaint(db, complaint_id)
-                db.commit()
     except Exception:
         logger.exception("Storing the classification of %s failed", complaint_id)

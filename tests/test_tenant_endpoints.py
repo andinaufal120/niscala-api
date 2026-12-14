@@ -786,6 +786,8 @@ def test_a_missing_name_is_a_validation_failure(
     [
         ("08123456789", "08123456789"),
         ("628123456789", "08123456789"),
+        ("+62 812-3456 789", "08123456789"),
+        ("62808123456", "0808123456"),
         ("0812-3456-789", "08123456789"),
         ("0812 3456 789", "08123456789"),
         ("62 812-3456 789", "08123456789"),
@@ -811,8 +813,8 @@ def test_a_phone_is_normalized_to_digits_starting_with_08(
 @pytest.mark.parametrize(
     "submitted",
     [
-        "+628123456789",
-        "+62 812 3456 789",
+        "+638123456789",
+        "+62 08 1234 56789",
         "0812345678a",
         "abcdefghijk",
         "0712345678",
@@ -919,7 +921,7 @@ def test_a_blank_emergency_contact_text_is_a_validation_failure(
 
 
 @pytest.mark.parametrize("index", [0, 1])
-@pytest.mark.parametrize("phone", ["+628123456789", "12345", "abc", "081234567"])
+@pytest.mark.parametrize("phone", ["+638123456789", "12345", "abc", "081234567"])
 def test_an_invalid_emergency_contact_phone_is_a_validation_failure(
     client, database, existing, signed_in, room, index, phone
 ):
@@ -937,7 +939,7 @@ def test_emergency_contact_phones_follow_the_same_normalization(
 ):
     contacts = [
         {"name": "A", "relationship": "Ibu", "phone": "0812-3456-789"},
-        {"name": "B", "relationship": "Ayah", "phone": "628123456789"},
+        {"name": "B", "relationship": "Ayah", "phone": "+62 812-3456 789"},
     ]
     body = create(
         client, signed_in.headers, existing.id, room, emergencyContacts=contacts
@@ -2400,6 +2402,7 @@ def test_a_missing_phone_is_a_validation_failure_on_edit(
     [
         ("08123456789", "08123456789"),
         ("628123456789", "08123456789"),
+        ("+62 812-3456 789", "08123456789"),
         ("0812-3456-789", "08123456789"),
         ("0812 3456 789", "08123456789"),
         ("62 812-3456 789", "08123456789"),
@@ -2422,7 +2425,7 @@ def test_a_phone_is_normalized_to_digits_starting_with_08_on_edit(
 @pytest.mark.parametrize(
     "submitted",
     [
-        "+628123456789",
+        "+638123456789",
         "0812345678a",
         "abcdefgh",
         "0712345678",
@@ -2527,7 +2530,7 @@ def test_a_blank_emergency_contact_text_is_a_validation_failure_on_edit(
 
 
 @pytest.mark.parametrize("index", [0, 1])
-@pytest.mark.parametrize("phone", ["+628123456789", "12345", "abc", "081234567"])
+@pytest.mark.parametrize("phone", ["+638123456789", "12345", "abc", "081234567"])
 def test_an_invalid_emergency_contact_phone_is_a_validation_failure_on_edit(
     client, database, signed_in, current, index, phone
 ):
@@ -2544,7 +2547,7 @@ def test_emergency_contact_text_is_trimmed_and_phones_normalized_on_edit(
 ):
     contacts = [
         {"name": "  A ", "relationship": " Ibu\n", "phone": "0812-3456-789"},
-        {"name": "B", "relationship": "Ayah", "phone": "628123456789"},
+        {"name": "B", "relationship": "Ayah", "phone": "+62 812-3456 789"},
     ]
     body = edit(
         client, signed_in.headers, current.id, emergencyContacts=contacts
@@ -2919,6 +2922,14 @@ def regenerate(client, headers, tenant_id):
 
 def preview_status(client, token: str) -> str:
     response = client.post("/invitations/previews", json={"token": token})
+    if response.status_code == 409:
+        body = response.json()
+        assert set(body) == {"code", "field", "message"}
+        assert body["field"] is None
+        assert body["code"] in {"INVITATION_USED", "INVITATION_EXPIRED"}
+        return {"INVITATION_USED": "used", "INVITATION_EXPIRED": "expired"}[
+            body["code"]
+        ]
     assert response.status_code == 200, response.text
     return response.json()["status"]
 

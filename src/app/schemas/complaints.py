@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import Field, StringConstraints
+from pydantic import ConfigDict, Field, StringConstraints, field_validator
 
 from app.schemas.base import ApiModel
 from app.schemas.tenants import RoomRef
@@ -17,6 +17,15 @@ class ComplaintStatus(StrEnum):
     NEW = "new"
     IN_PROGRESS = "inProgress"
     DONE = "done"
+
+
+class ComplaintStatusFilter(StrEnum):
+    """A complaint status to match, including terminal withdrawals."""
+
+    NEW = "new"
+    IN_PROGRESS = "inProgress"
+    DONE = "done"
+    WITHDRAWN = "withdrawn"
 
 
 class ComplaintUrgency(StrEnum):
@@ -35,13 +44,35 @@ class ComplaintClassificationState(StrEnum):
     NOT_CLASSIFIED = "notClassified"
 
 
+ComplaintDescription = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)
+]
+
+
 class ComplaintInput(ApiModel):
     """Fields set when submitting a complaint."""
 
-    description: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)
-    ] = Field(description="10 to 2000 characters, counted after trimming.")
+    description: ComplaintDescription = Field(
+        description="10 to 2000 characters, counted after trimming."
+    )
     room_id: UUID = Field(description="The room of one of the Tenant's active leases.")
+    tenant_urgency: ComplaintUrgency | None = None
+
+
+class ComplaintEditInput(ApiModel):
+    """Fields the submitting tenant may change while the complaint is new."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    description: ComplaintDescription | None = None
+    tenant_urgency: ComplaintUrgency | None = None
+
+    @field_validator("description")
+    @classmethod
+    def description_cannot_be_cleared(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("Omit the description to keep it unchanged")
+        return value
 
 
 class ComplaintClassificationInput(ApiModel):
@@ -77,10 +108,18 @@ class ComplaintClassification(ApiModel):
 
 
 class ComplaintStatusChangeInput(ApiModel):
-    """A move of a complaint to its next status."""
+    """An ordinary status change, direct resolution or reopening."""
 
-    status: ComplaintStatus = Field(description="Must be the next status.")
-    handling_note: str | None = None
+    status: ComplaintStatus = Field(description="Must be a valid transition.")
+    handling_note: str | None = Field(
+        default=None, description="Required for direct resolution and reopening."
+    )
+
+
+class ComplaintHistoryEvent(StrEnum):
+    """An outcome recorded in addition to the compatible wire status."""
+
+    WITHDRAWN = "withdrawn"
 
 
 class ComplaintStatusChange(ApiModel):
@@ -89,6 +128,8 @@ class ComplaintStatusChange(ApiModel):
     status: ComplaintStatus
     handling_note: str | None
     changed_at: datetime
+    actor_id: UUID | None
+    event: ComplaintHistoryEvent | None
 
 
 class PropertyRef(ApiModel):
@@ -108,6 +149,9 @@ class ComplaintSummary(ApiModel):
     room: RoomRef
     tenant_name: str
     created_at: datetime
+    edited_at: datetime | None
+    withdrawn_at: datetime | None
+    tenant_urgency: ComplaintUrgency | None
     has_photo: bool
     classification: ComplaintClassification | None
     classification_state: ComplaintClassificationState | None = Field(

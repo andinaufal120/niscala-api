@@ -87,6 +87,7 @@ ERROR_STATUS: dict[str, int] = {
     "CANNOT_MODIFY_OWN_ACCOUNT": 409,
     "COMPLAINT_NOT_NEW": 409,
     "COMPLAINT_STATUS_NOT_NEXT": 409,
+    "COMPLAINT_WITHDRAWN": 409,
     "EMAIL_ALREADY_REGISTERED": 409,
     "EMAIL_ALREADY_VERIFIED": 409,
     "EMAIL_CHANGE_EXPIRED": 409,
@@ -145,6 +146,7 @@ ERROR_STATUS: dict[str, int] = {
     "PASSWORD_UNCHANGED": 422,
     "PHOTO_TOO_LARGE": 422,
     "PHOTO_TYPE_INVALID": 422,
+    "PROPERTY_ADDRESS_MATCH_INVALID": 422,
     "PURCHASE_PRODUCT_MISMATCH": 422,
     "PURCHASE_TOKEN_INVALID": 422,
     "REASON_REQUIRED": 422,
@@ -163,6 +165,7 @@ ERROR_STATUS: dict[str, int] = {
     "INTERNAL_ERROR": 500,
     "JOBS_FAILED": 500,
     "GOOGLE_PLAY_UNREACHABLE": 503,
+    "PROPERTY_ADDRESS_SEARCH_UNAVAILABLE": 503,
 }
 
 ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
@@ -220,12 +223,16 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
         *INVALID,
     ),
     ("GET", "/complaint-categories"): SESSION,
-    ("GET", "/complaints"): STAFF,
+    ("GET", "/complaints"): STAFF + INVALID,
     ("POST", "/complaints"): STAFF
     + ("NO_ACTIVE_LEASE", "COMPLAINT_NOT_FOUND", "ROOM_NOT_FOUND", *INVALID),
     ("GET", "/complaints/{complaintId}"): COMPLAINT_SCOPED + INVALID,
+    ("PATCH", "/complaints/{complaintId}"): COMPLAINT_SCOPED
+    + ("COMPLAINT_NOT_NEW", *INVALID),
+    ("POST", "/complaints/{complaintId}/withdrawals"): COMPLAINT_SCOPED
+    + ("COMPLAINT_NOT_NEW", *INVALID),
     ("PUT", "/complaints/{complaintId}/classification"): COMPLAINT_SCOPED
-    + ("COMPLAINT_CATEGORY_INVALID", *INVALID),
+    + ("COMPLAINT_CATEGORY_INVALID", "COMPLAINT_WITHDRAWN", *INVALID),
     ("GET", "/complaints/{complaintId}/photo"): COMPLAINT_SCOPED
     + ("PHOTO_NOT_FOUND", *INVALID, "INTERNAL_ERROR"),
     ("PUT", "/complaints/{complaintId}/photo"): COMPLAINT_SCOPED
@@ -254,7 +261,12 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", INSTALLMENT_REQUEST + "/decline"): INSTALLMENT_REQUEST_WRITE
     + ("INSTALLMENT_REVIEW_FORBIDDEN",),
     ("POST", "/invitations/acceptance-previews"): SESSION
-    + ("INVITATION_NOT_FOUND", *INVALID),
+    + (
+        "INVITATION_NOT_FOUND",
+        "INVITATION_EXPIRED",
+        "INVITATION_USED",
+        *INVALID,
+    ),
     ("POST", "/invitations/acceptances"): SESSION
     + (
         "INVITATION_NOT_FOUND",
@@ -281,7 +293,12 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
         *INVALID,
         "VERIFICATION_CODE_TOO_SOON",
     ),
-    ("POST", "/invitations/previews"): ("INVITATION_NOT_FOUND", *INVALID),
+    ("POST", "/invitations/previews"): (
+        "INVITATION_NOT_FOUND",
+        "INVITATION_EXPIRED",
+        "INVITATION_USED",
+        *INVALID,
+    ),
     ("GET", "/managers"): PROPERTY_SCOPED + INVALID,
     ("POST", "/managers"): PROPERTY_SCOPED + INVALID,
     ("DELETE", "/managers/{managerId}"): MANAGER_SCOPED + INVALID,
@@ -361,9 +378,17 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/notifications/{notificationId}/read"): STAFF
     + ("NOTIFICATION_NOT_FOUND", *INVALID),
     ("GET", "/occupancy-dashboard"): STAFF,
+    ("GET", "/property-addresses/search"): STAFF
+    + ("PROPERTY_ADDRESS_SEARCH_UNAVAILABLE", *INVALID),
     ("GET", "/properties"): STAFF,
     ("POST", "/properties"): STAFF
-    + ("PROPERTY_LIMIT_REACHED", "PROPERTY_NAME_TAKEN", *INVALID),
+    + (
+        "PROPERTY_LIMIT_REACHED",
+        "PROPERTY_NAME_TAKEN",
+        "PROPERTY_ADDRESS_MATCH_INVALID",
+        "PROPERTY_ADDRESS_SEARCH_UNAVAILABLE",
+        *INVALID,
+    ),
     ("DELETE", "/properties/{propertyId}"): PROPERTY_SCOPED
     + ("PROPERTY_HAS_ACTIVE_LEASE", *INVALID),
     ("GET", "/properties/{propertyId}"): PROPERTY_SCOPED + INVALID,
@@ -374,6 +399,8 @@ ROUTE_ERRORS: dict[tuple[str, str], tuple[str, ...]] = {
         "PROPERTY_NOT_FOUND",
         "RESOURCE_VERSION_CONFLICT",
         "PROPERTY_NAME_TAKEN",
+        "PROPERTY_ADDRESS_MATCH_INVALID",
+        "PROPERTY_ADDRESS_SEARCH_UNAVAILABLE",
         *INVALID,
     ),
     ("GET", "/properties/{propertyId}/facility-suggestions"): PROPERTY_SCOPED + INVALID,

@@ -564,7 +564,7 @@ def test_a_tenant_never_sees_another_tenants_bill_and_a_manager_only_assigned_on
 def test_the_push_for_a_status_change_is_sent_unless_billing_push_is_switched_off(
     world,
 ):
-    world.clock.set(TODAY)
+    world.clock.set(TODAY - timedelta(days=1))
     site = build_site(world)
     owner = site.owner
     token = owner.add_tenant(
@@ -573,7 +573,9 @@ def test_the_push_for_a_status_change_is_sent_unless_billing_push_is_switched_of
     budi = world.tenant_activates(token, email="budi@example.com")
     budi.enable_push("budi-device")
     owner.enable_push("owner-device")
+    assert budi.rent_bills() == []
 
+    world.clock.set(TODAY)
     world.clock.run_daily_jobs()
 
     assert types_of(budi) == ["billIssued"]

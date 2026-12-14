@@ -48,6 +48,14 @@ class InstallmentRevision(InstallmentRequestReplacement):
     """A saved schedule at a particular version."""
 
 
+class InstallmentRequestContext(ApiModel):
+    """Identifying details for a management review queue item."""
+
+    tenant_name: str
+    room_number: str
+    property_name: str
+
+
 class InstallmentRequest(ApiModel):
     """A request with its current proposal and earlier versions."""
 
@@ -58,6 +66,9 @@ class InstallmentRequest(ApiModel):
     installments: list[Installment]
     revisions: list[InstallmentRevision]
     can_decide: bool
+    context: InstallmentRequestContext | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class InstallmentRequestList(ApiModel):

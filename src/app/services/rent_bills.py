@@ -639,63 +639,99 @@ def seed_rent_bills(db: Session, lease: LeaseRow, months: int) -> int:
     return created
 
 
+def _issue_current_period(
+    db: Session, lease: LeaseRow, today: date
+) -> RentBillRow | None:
+    """Create the current period's bill when the lease is eligible and lacks it."""
+    if (
+        lease.ended_at is not None
+        or lease.start_date is None
+        or lease.start_date > today
+    ):
+        return None
+    cycle = BillingCycle(lease.billing_cycle)
+    number = 0
+    while leases.period_start(lease.start_date, cycle, number + 1) <= today:
+        number += 1
+    start = leases.period_start(lease.start_date, cycle, number)
+    if lease.end_date is not None and start > lease.end_date:
+        return None
+    exists = db.scalar(
+        select(RentBillRow.id).where(
+            RentBillRow.lease_id == lease.id, RentBillRow.period_start == start
+        )
+    )
+    if exists is not None:
+        return None
+    bill = RentBillRow(
+        lease_id=lease.id,
+        period_start=start,
+        period_end=leases.period_start(lease.start_date, cycle, number + 1)
+        - timedelta(days=1),
+        due_date=start + timedelta(days=lease.grace_period_days),
+        amount=lease.rent,
+        payment_status=PaymentStatus.UNPAID.value,
+    )
+    db.add(bill)
+    db.flush()
+    db.add(
+        StatusChangeRow(
+            rent_bill_id=bill.id, status=PaymentStatus.UNPAID.value, manual=False
+        )
+    )
+    db.flush()
+    return bill
+
+
+def issue_first_bill(db: Session, lease: LeaseRow) -> None:
+    """Issue the current bill on an eligible lease with no issued bills.
+
+    The caller holds the tenant row lock, or has just created the tenant. The
+    bill and status history share the lease transaction; notification failures
+    do not undo issuance. Push delivery waits for the outer transaction commit.
+    """
+    if db.scalar(select(RentBillRow.id).where(RentBillRow.lease_id == lease.id)):
+        return
+    bill = _issue_current_period(db, lease, today_jakarta())
+    if bill is not None:
+        notifications.notify_bills_issued(db, [bill.id])
+
+
 def generate_rent_bills(db: Session) -> int:
     """Create the missing bill of the current period of every active lease.
 
-    Covers leases that are not ended, whose tenant record is not deleted and
-    that have a start date. The current period is the one containing today in
-    Asia/Jakarta. It is skipped when it starts after the lease end date or
-    already has a bill. A new bill is unpaid, due `grace_period_days` after the
-    period start, for the full rent, with one system status entry. Each new bill
-    then notifies its tenant; a failing notification never undoes a bill.
+    Locks tenant rows in a stable order, as lease edits do, and rereads the
+    lease after acquiring the lock. Each eligible period gets at most one bill
+    and one initial status entry. A notification failure never undoes issuance.
     Flushes, never commits, and returns the number of bills created.
     """
     today = today_jakarta()
-    active = db.scalars(
-        select(LeaseRow)
-        .join(TenantRow, TenantRow.id == LeaseRow.tenant_id)
+    candidates = db.execute(
+        select(TenantRow.id, LeaseRow.id)
+        .join(LeaseRow, LeaseRow.tenant_id == TenantRow.id)
         .where(
+            TenantRow.deleted_at.is_(None),
             LeaseRow.ended_at.is_(None),
             LeaseRow.start_date.is_not(None),
-            TenantRow.deleted_at.is_(None),
         )
+        .order_by(TenantRow.id, LeaseRow.id)
     ).all()
     created: list[RentBillRow] = []
-    for lease in active:
-        cycle = BillingCycle(lease.billing_cycle)
-        if lease.start_date > today:
-            continue
-        number = 0
-        while leases.period_start(lease.start_date, cycle, number + 1) <= today:
-            number += 1
-        start = leases.period_start(lease.start_date, cycle, number)
-        if lease.end_date is not None and start > lease.end_date:
-            continue
-        exists = db.scalar(
-            select(RentBillRow.id).where(
-                RentBillRow.lease_id == lease.id, RentBillRow.period_start == start
-            )
+    for tenant_id, lease_id in candidates:
+        tenant = db.scalar(
+            select(TenantRow)
+            .where(TenantRow.id == tenant_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        if exists is not None:
+        if tenant is None or tenant.deleted_at is not None:
             continue
-        bill = RentBillRow(
-            lease_id=lease.id,
-            period_start=start,
-            period_end=leases.period_start(lease.start_date, cycle, number + 1)
-            - timedelta(days=1),
-            due_date=start + timedelta(days=lease.grace_period_days),
-            amount=lease.rent,
-            payment_status=PaymentStatus.UNPAID.value,
-        )
-        db.add(bill)
-        db.flush()
-        db.add(
-            StatusChangeRow(
-                rent_bill_id=bill.id, status=PaymentStatus.UNPAID.value, manual=False
-            )
-        )
-        created.append(bill)
-    db.flush()
+        lease = db.get(LeaseRow, lease_id, populate_existing=True)
+        if lease is None:
+            continue
+        bill = _issue_current_period(db, lease, today)
+        if bill is not None:
+            created.append(bill)
     notifications.notify_bills_issued(db, [bill.id for bill in created])
     return len(created)
 

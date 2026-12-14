@@ -23,6 +23,11 @@ class PropertyInput(ApiModel):
 
     name: TrimmedText = Field(description="Must be unique within the Owner's account.")
     address: TrimmedText
+    address_place_id: TrimmedText | None = Field(
+        default=None,
+        max_length=512,
+        description="The place ID selected from property address search.",
+    )
     bank_account: BankAccount | None = Field(
         default=None,
         description="Optional; when given, all of its fields are required.",
@@ -43,6 +48,8 @@ class Property(ApiModel):
     version: int = Field(description=VERSION_DESCRIPTION)
     name: str
     address: str
+    address_verified: bool
+    address_place_id: str | None
     bank_account: BankAccount | None
     room_count: int
     occupied_room_count: int
@@ -58,10 +65,24 @@ class PropertySummary(ApiModel):
     version: int = Field(description=VERSION_DESCRIPTION)
     name: str
     address: str
+    address_verified: bool
     room_count: int
     occupied_room_count: int
     managers: list[ManagerRef]
     editable: bool = Field(description="False while the property is view-only.")
+
+
+class PropertyAddressMatch(ApiModel):
+    """An address candidate the Owner can choose."""
+
+    place_id: str
+    address: str
+
+
+class PropertyAddressSearch(ApiModel):
+    """Address-level search matches in Indonesia."""
+
+    items: list[PropertyAddressMatch]
 
 
 class PropertyList(ApiModel):

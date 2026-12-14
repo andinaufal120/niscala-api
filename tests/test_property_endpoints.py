@@ -16,6 +16,8 @@ BANK = {
 BODY = {"name": "Kos Melati", "address": "Jl. Melati 5", "bankAccount": BANK}
 BODY_WITHOUT_BANK = {"name": "Kos Melati", "address": "Jl. Melati 5"}
 DETAIL_FIELDS = {
+    "addressVerified",
+    "addressPlaceId",
     "id",
     "name",
     "address",
@@ -28,6 +30,7 @@ DETAIL_FIELDS = {
     "version",
 }
 SUMMARY_FIELDS = {
+    "addressVerified",
     "id",
     "name",
     "address",
@@ -562,6 +565,7 @@ def test_an_owner_lists_their_own_properties_as_summaries(
         "id": str(existing.id),
         "name": "Kos Melati",
         "address": "Jl. Melati 5",
+        "addressVerified": False,
         "roomCount": 0,
         "occupiedRoomCount": 0,
         "managers": [],
@@ -702,6 +706,8 @@ def test_an_owner_reads_a_property_with_its_bank_account(
         "id": str(existing.id),
         "name": "Kos Melati",
         "address": "Jl. Melati 5",
+        "addressVerified": False,
+        "addressPlaceId": None,
         "bankAccount": BANK,
         "roomCount": 0,
         "occupiedRoomCount": 0,
@@ -842,6 +848,8 @@ def test_the_edit_answers_with_the_whole_property(
         "id": str(existing.id),
         "name": "Kos Mawar",
         "address": "Jl. Melati 5",
+        "addressVerified": False,
+        "addressPlaceId": None,
         "bankAccount": BANK,
         "roomCount": 0,
         "occupiedRoomCount": 0,

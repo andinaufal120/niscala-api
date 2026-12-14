@@ -83,7 +83,7 @@ One-time setup on GitHub:
 - Secret `FLY_PROD_API_TOKEN` (`fly tokens create deploy -a niscala-api`) once production exists. The `CD` workflow deploys production after the development deploy succeeded, and skips it with a notice while this secret is missing. To approve each production deploy by hand, add required reviewers to the `production` environment (Settings, Environments).
 - Optional secret `RELEASE_PLEASE_TOKEN`, a personal access token with `contents` and `pull requests` write access. Pull requests opened with the default token do not start CI, so the release pull request would have no checks.
 
-The `version` in `pyproject.toml` is the version the API reports in its OpenAPI document (`info.version`, shown at `/docs` and `/openapi.json`). The build installs with `uv sync --locked`, so `pyproject.toml` and `uv.lock` must always agree; release-please updates both. On your machine `uv run` and `uv sync` reinstall the project after a release, so restart the server to see the new version.
+The `version` in `pyproject.toml` is the version the API reports in its OpenAPI document (`info.version`). The build installs with `uv sync --locked`, so `pyproject.toml` and `uv.lock` must always agree; release-please updates both. On your machine `uv run` and `uv sync` reinstall the project after a release, so restart the server to see the new version.
 
 Setting up production (once): production is the Fly.io app `niscala-api`, configured in `fly.prod.toml` (region `sin`, one machine always running, the same release command that runs `alembic upgrade head`).
 
@@ -92,6 +92,8 @@ Setting up production (once): production is the Fly.io app `niscala-api`, config
 3. Set `INVITATION_BASE_URL` to the production API host and `ANDROID_CERT_SHA256` to the fingerprints of the release signing key, so that links open in the app.
 4. Point a domain at the app, and call `POST /internal/jobs/daily` every day at 07:00 Asia/Jakarta with the `JOBS_SECRET` bearer token (an external scheduler).
 5. Add the `FLY_PROD_API_TOKEN` GitHub secret. The next release deploys it.
+
+Production sets `PUBLIC_API_DOCS_ENABLED=false` in `fly.prod.toml`. The public `/docs`, `/redoc`, and `/openapi.json` routes return 404. The default for local development and the development deployment is `true`. The client generator still exports the schema through `app.openapi()` without runtime credentials.
 
 To redeploy a tag, run the `CD` workflow from the Actions tab and give the tag (for example `v0.7.0`). To deploy from your machine instead:
 
@@ -164,6 +166,7 @@ Settings are read from environment variables, or from a `.env` file in the proje
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `PUBLIC_API_DOCS_ENABLED` | `true` | Exposes Swagger UI, ReDoc, and the OpenAPI schema over HTTP. Production sets it to `false`. |
 | `DATABASE_URL` | `postgresql+psycopg://niscala:niscala@localhost:5432/niscala` | PostgreSQL connection URL |
 | `JWT_SECRET` | none (required) | Key that signs access tokens; use a long random value |
 | `INVITATION_ENCRYPTION_KEY` | none (required) | Fernet key that encrypts invitation tokens; make one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |

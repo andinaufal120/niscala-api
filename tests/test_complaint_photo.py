@@ -349,7 +349,7 @@ def test_uploading_answers_with_the_complaint_detail_and_a_photo(
     response = upload(client, tenant_in.headers, complaint)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == DETAIL_FIELDS
+    assert DETAIL_FIELDS <= set(body)
     assert body["id"] == str(complaint.id)
     assert body["description"] == complaint.description
     assert body["status"] == "new"

@@ -86,8 +86,7 @@ def test_tenant_is_invited_activates_confirms_the_email_and_logs_in(world, datab
     assert len(again.leases()) == 1
 
     used = preview(world, token)
-    assert used.status_code == 200
-    assert used.json()["status"] == "used"
+    assert_error(used, 409, "INVITATION_USED")
     second_use = world.client.post(
         "/invitations/activations/password",
         json=activation_body(
@@ -115,7 +114,7 @@ def test_a_regenerated_link_replaces_the_old_one_and_an_expired_link_is_refused(
     second = regenerate(owner, first.id)
 
     assert second != first
-    assert preview(world, first).json()["status"] == "used"
+    assert_error(preview(world, first), 409, "INVITATION_USED")
     stale = world.client.post(
         "/invitations/activations/password",
         json=activation_body(
@@ -132,8 +131,7 @@ def test_a_regenerated_link_replaces_the_old_one_and_an_expired_link_is_refused(
     expire_invitation(database, second)
 
     expired = preview(world, second)
-    assert expired.status_code == 200
-    assert expired.json()["status"] == "expired"
+    assert_error(expired, 409, "INVITATION_EXPIRED")
     refused = world.client.post(
         "/invitations/activations/password",
         json=activation_body(
@@ -292,9 +290,7 @@ def test_an_existing_manager_accepts_an_invitation_of_another_owner(world):
     used_preview = manager.post(
         "/invitations/acceptance-previews", json={"token": token}
     )
-    assert used_preview.status_code == 200
-    assert used_preview.json()["canAccept"] is False
-    assert used_preview.json()["invitation"]["status"] == "used"
+    assert_error(used_preview, 409, "INVITATION_USED")
 
 
 def test_a_manager_cannot_accept_a_second_invitation_from_an_owner_they_work_for(
