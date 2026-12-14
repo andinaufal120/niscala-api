@@ -1,6 +1,8 @@
 """Asking for a password-reset link."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 
 import pytest
 from conftest import OpenApiDoc
@@ -10,7 +12,10 @@ from password_reset_support import (
     all_reset_rows,
     assert_close,
     assert_error_code,
+    complete_reset,
+    freeze_reset_time,
     last_reset_token,
+    preview_reset,
     request_reset,
     reset_rows,
     snapshot,
@@ -153,13 +158,6 @@ def test_only_a_hash_of_the_token_is_stored(client, database, owner, mailbox):
     assert token not in str([getattr(row, c.name) for c in row.__table__.columns])
 
 
-def test_every_request_issues_a_different_token(client, database, owner, mailbox):
-    request_reset(client, EMAIL)
-    request_reset(client, EMAIL)
-    first, second = (token_in(url) for _, url in mailbox.reset_links)
-    assert first != second
-
-
 def test_the_request_works_without_any_session(client, database, owner, mailbox):
     assert "Authorization" not in client.headers
     assert request_reset(client, EMAIL).status_code == 202
@@ -260,35 +258,109 @@ def test_the_request_does_not_change_the_account(client, database, owner, mailbo
     assert login(client, EMAIL).status_code == 200
 
 
-# Replacing the previous link
+# Delivery cooldown and replacement
 
 
-def test_a_new_request_replaces_the_previous_link(client, database, owner, mailbox):
-    request_reset(client, EMAIL)
-    request_reset(client, EMAIL)
+def test_a_repeated_request_is_neutral_and_keeps_the_original_link_usable(
+    client, database, owner, mailbox, monkeypatch
+):
+    freeze_reset_time(monkeypatch, datetime.now(UTC))
+    issued = request_reset(client, EMAIL)
+    token = last_reset_token(mailbox)
+    (original,) = reset_rows(database, owner.id)
+    messages = list(mailbox.reset_links)
+
+    suppressed = request_reset(client, "  RINA@EXAMPLE.COM  ")
+    unknown = request_reset(client, "nobody@example.com")
+
+    assert snapshot(suppressed) == snapshot(unknown) == snapshot(issued)
+    assert suppressed.status_code == 202
+    assert suppressed.content == b""
+    assert mailbox.reset_links == messages
+    (current,) = reset_rows(database, owner.id)
+    assert current.id == original.id
+    assert current.expires_at == original.expires_at
+    assert current.replaced_at is None
+    assert current.used_at is None
+    assert preview_reset(client, token).json() == {"email": EMAIL}
+    assert complete_reset(client, token).status_code == 204
+
+
+def test_the_cooldown_boundary_allows_a_new_link_without_restarting_the_window(
+    client, database, owner, mailbox, monkeypatch
+):
+    issued_at = datetime.now(UTC)
+    freeze_reset_time(monkeypatch, issued_at)
+    assert request_reset(client, EMAIL).status_code == 202
+    first_token = last_reset_token(mailbox)
+
+    freeze_reset_time(
+        monkeypatch, issued_at + timedelta(seconds=59, microseconds=999999)
+    )
+    assert request_reset(client, EMAIL).status_code == 202
+    assert last_reset_token(mailbox) == first_token
+    assert len(mailbox.reset_links) == 1
+
+    freeze_reset_time(monkeypatch, issued_at + timedelta(seconds=60))
+    assert request_reset(client, EMAIL).status_code == 202
+
     first, second = reset_rows(database, owner.id)
     assert first.replaced_at is not None
     assert second.replaced_at is None
     assert second.used_at is None
+    assert second.created_at - first.created_at == timedelta(seconds=60)
     assert len(mailbox.reset_links) == 2
+    second_token = last_reset_token(mailbox)
+    assert first_token != second_token
+    assert_error_code(preview_reset(client, first_token), 409, "PASSWORD_RESET_USED")
+    assert preview_reset(client, second_token).status_code == 200
 
 
-def test_three_requests_leave_only_the_newest_link_live(
-    client, database, owner, mailbox
+def test_three_eligible_requests_leave_only_the_newest_link_live(
+    client, database, owner, mailbox, monkeypatch
 ):
-    for _ in range(3):
-        request_reset(client, EMAIL)
+    issued_at = datetime.now(UTC)
+    for elapsed in (0, 60, 120):
+        freeze_reset_time(monkeypatch, issued_at + timedelta(seconds=elapsed))
+        assert request_reset(client, EMAIL).status_code == 202
+
     rows = reset_rows(database, owner.id)
-    assert [r.replaced_at is None for r in rows] == [False, False, True]
+    assert [row.replaced_at is None for row in rows] == [False, False, True]
+    assert len(mailbox.reset_links) == 3
 
 
-def test_a_request_for_one_account_does_not_replace_another_accounts_link(
+def test_concurrent_requests_for_the_same_account_send_only_one_link(
+    client, database, owner, mailbox, monkeypatch
+):
+    freeze_reset_time(monkeypatch, datetime.now(UTC))
+    start = Barrier(2, timeout=5)
+
+    def request(email):
+        start.wait()
+        return request_reset(client, email)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(request, EMAIL)
+        second = pool.submit(request, "RINA@EXAMPLE.COM")
+        answers = [future.result(timeout=10) for future in (first, second)]
+
+    assert all(response.status_code == 202 for response in answers)
+    assert snapshot(answers[0]) == snapshot(answers[1])
+    assert len(mailbox.reset_links) == 1
+    (row,) = reset_rows(database, owner.id)
+    assert row.used_at is None
+    assert row.replaced_at is None
+    assert preview_reset(client, last_reset_token(mailbox)).status_code == 200
+
+
+def test_the_cooldown_is_independent_for_each_account(
     client, database, owner, make_user, mailbox
 ):
     other = make_user(name="Dewi Owner", email="dewi@example.com")
     set_password(database, other)
-    request_reset(client, "dewi@example.com")
-    request_reset(client, EMAIL)
+    assert request_reset(client, "dewi@example.com").status_code == 202
+    assert request_reset(client, EMAIL).status_code == 202
+    assert [to for to, _ in mailbox.reset_links] == ["dewi@example.com", EMAIL]
     (row,) = reset_rows(database, other.id)
     assert row.replaced_at is None
 

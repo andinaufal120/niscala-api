@@ -289,7 +289,7 @@ The push carries no text, only `notificationId`, `type` and localization keys. A
 
 ### 3.8. Email flow (Resend)
 
-Emails are sent inside the request. A failed send fails the request, so nothing is saved.
+Emails are sent inside the request. A failed send fails the request, so nothing is saved. Password-reset requests lock the eligible account row and suppress delivery for 60 seconds after its previous reset link, retaining that link and returning the same accepted response.
 
 ```
 App                                        FastAPI                                       Resend
@@ -394,6 +394,8 @@ select cron.schedule(
 The extensions `pg_cron` and `pg_net` and the Vault secret are set up in the Supabase dashboard, not by a migration.
 
 ## 7. Security Considerations
+
+Password-reset requests remain account-neutral when a reset email is suppressed by the per-account delivery cooldown.
 
 - Authentication: a bearer JWT access token (HS256, 15 minutes, signed with `JWT_SECRET`), declared as `bearerAuth` in the OpenAPI document. `get_current_user` validates it and also loads the session row, so an ended session stops working at once. The refresh token is opaque, stored only as a SHA-256 hash, and rotated on every use; presenting a rotated one ends the session. Each session is a token family: every hash it has rotated away from stays in `used_refresh_tokens` until the session ends, so reuse of any of them is detected, and a `SELECT ... FOR UPDATE` on the session row makes concurrent refreshes with the same token run one after the other. Sessions end after 90 days idle or 1 year after login.
 - Invitation links carry a random token: the database keeps its SHA-256 hash for lookup and a Fernet-encrypted copy (key `INVITATION_ENCRYPTION_KEY`) so the link can be shown again while it is valid.
