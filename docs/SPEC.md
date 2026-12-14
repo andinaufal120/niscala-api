@@ -773,7 +773,7 @@ Property and room responses carry `editable` (false while view-only after a down
 
 | Method | Path | Behavior |
 |--------|------|----------|
-| GET | `/installment-requests` | Management's pending request queue. |
+| GET | `/installment-requests` | Management's pending request queue, with tenant name, room number and property name for each visible request. Per-bill request history does not include queue context. |
 | GET, POST | `/rent-bills/{rentBillId}/installment-requests` | List request history or submit a proposal. |
 | PUT | `/rent-bills/{rentBillId}/installment-requests/{requestId}` | Replace the current pending proposal. |
 | POST | `/rent-bills/{rentBillId}/installment-requests/{requestId}/withdrawal` | Withdraw a pending proposal. |
@@ -893,3 +893,4 @@ When work touches one of these items, stop and raise it in Plan mode. Items that
 | 13-12-2026 | Issue an eligible lease's first current-period bill on add or edit, retain daily generation for later periods and future starts, and notify after issuance. | NKMA-115 |
 | 13-12-2026 | Password-reset requests use a 60-second per-account delivery cooldown without revealing account existence or replacing an outstanding link. | NKMA-103 |
 | 13-12-2026 | Invitation previews now return details only for usable links; used and expired links return their typed 409 errors. | NKMA-33 |
+| 13-12-2026 | The management installment request queue includes tenant, room and property names from its authorized scope. | NKMA-131 |
