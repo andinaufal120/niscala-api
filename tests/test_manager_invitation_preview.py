@@ -190,12 +190,7 @@ def test_preview_of_an_expired_link_reports_expired_with_the_same_details(
     client, database, owner, melati, make_manager
 ):
     stored = make_manager(owner, [melati], name="Mira Manager", expired=True)
-    body = preview(client, stored.token).json()
-    assert body["status"] == "expired"
-    assert body["role"] == "manager"
-    assert body["inviterName"] == "Rina Owner"
-    assert body["name"] == "Mira Manager"
-    assert body["properties"] == [{"name": "Kos Melati", "address": "Jl. Melati 5"}]
+    assert_error(preview(client, stored.token), 409, "INVITATION_EXPIRED")
 
 
 def test_preview_of_a_link_about_to_expire_is_still_valid(client, database, manager):
@@ -211,27 +206,24 @@ def test_preview_of_a_link_that_expired_a_moment_ago_is_expired(
     edit_invitation(
         database, manager.token, expires_at=datetime.now(UTC) - timedelta(seconds=1)
     )
-    assert preview(client, manager.token).json()["status"] == "expired"
+    assert_error(preview(client, manager.token), 409, "INVITATION_EXPIRED")
 
 
 def test_preview_of_a_used_link_reports_used(client, database, manager):
     edit_invitation(database, manager.token, used_at=datetime.now(UTC))
-    body = preview(client, manager.token).json()
-    assert body["status"] == "used"
-    assert body["name"] == "Mira Manager"
-    assert [p["name"] for p in body["properties"]] == ["Kos Anggrek", "Kos Melati"]
+    assert_error(preview(client, manager.token), 409, "INVITATION_USED")
 
 
 def test_preview_of_an_invalidated_link_reports_used(client, database, manager):
     edit_invitation(database, manager.token, invalidated_at=datetime.now(UTC))
-    assert preview(client, manager.token).json()["status"] == "used"
+    assert_error(preview(client, manager.token), 409, "INVITATION_USED")
 
 
 def test_preview_of_a_link_of_an_activated_manager_reports_used(
     client, database, owner, melati, make_manager
 ):
     stored = make_manager(owner, [melati], activated=True)
-    assert preview(client, stored.token).json()["status"] == "used"
+    assert_error(preview(client, stored.token), 409, "INVITATION_USED")
 
 
 def test_used_wins_over_expired(client, database, manager):
@@ -241,21 +233,21 @@ def test_used_wins_over_expired(client, database, manager):
         used_at=datetime.now(UTC) - timedelta(days=8),
         expires_at=datetime.now(UTC) - timedelta(days=1),
     )
-    assert preview(client, manager.token).json()["status"] == "used"
+    assert_error(preview(client, manager.token), 409, "INVITATION_USED")
 
 
 def test_an_invalidated_expired_link_reports_used(
     client, database, owner, melati, make_manager
 ):
     stored = make_manager(owner, [melati], expired=True, invalidated=True)
-    assert preview(client, stored.token).json()["status"] == "used"
+    assert_error(preview(client, stored.token), 409, "INVITATION_USED")
 
 
 def test_a_used_expired_link_reports_used(
     client, database, owner, melati, make_manager
 ):
     stored = make_manager(owner, [melati], expired=True, used=True)
-    assert preview(client, stored.token).json()["status"] == "used"
+    assert_error(preview(client, stored.token), 409, "INVITATION_USED")
 
 
 def test_a_regenerated_link_makes_the_old_one_used_and_the_new_one_valid(
@@ -264,7 +256,7 @@ def test_a_regenerated_link_makes_the_old_one_used_and_the_new_one_valid(
     response = regenerate(client, signed_in.headers, manager.id)
     assert response.status_code == 201, response.text
     new_token = token_of(response.json()["url"])
-    assert preview(client, manager.token).json()["status"] == "used"
+    assert_error(preview(client, manager.token), 409, "INVITATION_USED")
     new = preview(client, new_token)
     assert new.status_code == 200
     assert new.json()["status"] == "valid"
@@ -286,7 +278,7 @@ def test_an_expired_link_renewed_by_the_owner_previews_as_valid(
     stored = make_manager(owner, [melati], expired=True)
     body = regenerate(client, signed_in.headers, stored.id).json()
     assert preview(client, token_of(body["url"])).json()["status"] == "valid"
-    assert preview(client, stored.token).json()["status"] == "used"
+    assert_error(preview(client, stored.token), 409, "INVITATION_USED")
 
 
 # Not found

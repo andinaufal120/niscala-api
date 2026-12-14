@@ -61,6 +61,14 @@ def activate_without(client, token: str, *keys: str):
 
 def preview_status(client, token: str) -> str:
     response = client.post(PREVIEW_URL, json={"token": token})
+    if response.status_code == 409:
+        body = response.json()
+        assert set(body) == {"code", "field", "message"}
+        assert body["field"] is None
+        assert body["code"] in {"INVITATION_USED", "INVITATION_EXPIRED"}
+        return {"INVITATION_USED": "used", "INVITATION_EXPIRED": "expired"}[
+            body["code"]
+        ]
     assert response.status_code == 200, response.text
     return response.json()["status"]
 

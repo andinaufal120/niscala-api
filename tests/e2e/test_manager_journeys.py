@@ -320,7 +320,8 @@ def test_the_invitation_link_is_replaced_only_while_the_manager_is_not_active(wo
     assert fresh["url"] is not None
     assert not fresh["url"].endswith(token)
     old = world.client.post("/invitations/previews", json={"token": str(token)})
-    assert old.json()["status"] == "used"
+    assert_error(old, 409, "INVITATION_USED")
+    assert set(old.json()) == {"code", "field", "message"}
 
     new_token = fresh["url"].rsplit("/", 1)[-1]
     world.manager_activates(new_token, email="mira@example.com")
